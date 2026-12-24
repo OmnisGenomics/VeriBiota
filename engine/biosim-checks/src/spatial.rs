@@ -441,11 +441,15 @@ impl Spatial {
             .max(2. * max_d * m.spacing.iter().map(|h| 1. / (h * h)).sum::<f64>() / 0.8);
         let mut total = 0usize;
         // Preserve the nominal step on a regular linspace clock.
-        let last = m.times.len()-1;
-        let nominal=m.times[last]/last as f64;
-        let regular=nominal>0. && m.times[..last].iter().enumerate().all(|(i,&t)|t==i as f64*nominal);
+        let last = m.times.len() - 1;
+        let nominal = m.times[last] / last as f64;
+        let regular = nominal > 0.
+            && m.times[..last]
+                .iter()
+                .enumerate()
+                .all(|(i, &t)| t == i as f64 * nominal);
         for t in m.times.windows(2) {
-            let dt = if regular {nominal} else {t[1] - t[0]};
+            let dt = if regular { nominal } else { t[1] - t[0] };
             ensure!(dt > 0. && dt * rate <= 25000., "step");
             let count = ((dt * rate).ceil() as usize).max(1);
             total += count;
@@ -457,7 +461,8 @@ impl Spatial {
             plan.drive(|_, state| {
                 reference.extend_from_slice(state);
                 true
-            }).ok_or_else(|| anyhow::anyhow!("undefined reference"))?;
+            })
+            .ok_or_else(|| anyhow::anyhow!("undefined reference"))?;
             plan.reference = Some(reference);
         }
         Ok(plan)
@@ -497,12 +502,16 @@ impl Spatial {
         }
         for law in &self.laws {
             match law.ops.as_slice() {
-                [Op::Read(i),Op::Const(k),Op::Mul] | [Op::Const(k),Op::Read(i),Op::Mul] => {
-                    let rate=a[*i]*k;
-                    if !rate.is_finite() || (!law.reversible && rate<0.) {return None}
-                    for &(j,c) in &law.outputs {b[j]+=c*rate}
+                [Op::Read(i), Op::Const(k), Op::Mul] | [Op::Const(k), Op::Read(i), Op::Mul] => {
+                    let rate = a[*i] * k;
+                    if !rate.is_finite() || (!law.reversible && rate < 0.) {
+                        return None;
+                    }
+                    for &(j, c) in &law.outputs {
+                        b[j] += c * rate
+                    }
                 }
-                _=>law.apply(a,b)?,
+                _ => law.apply(a, b)?,
             }
         }
         for (x, &v) in b.iter_mut().zip(a) {
@@ -525,16 +534,20 @@ impl Spatial {
                     self.advance(&tmp, &mut end, h)?;
                     for (a, b) in state.iter_mut().zip(&end) {
                         *a = 0.5 * (*a + b);
-                        if !a.is_finite() { return None; }
+                        if !a.is_finite() {
+                            return None;
+                        }
                     }
                 }
             }
-            if !visit(frame,&state) {return Some(false)}
+            if !visit(frame, &state) {
+                return Some(false);
+            }
         }
         Some(true)
     }
     fn verify(&self, history: &[&[f64]]) -> Option<bool> {
-        let check = |frame:usize,state:&[f64]| {
+        let check = |frame: usize, state: &[f64]| {
             let mut off = 0;
             for (&len, values) in self.lengths.iter().zip(history) {
                 let row = &values[frame * len..(frame + 1) * len];
@@ -560,8 +573,13 @@ impl Spatial {
             }
             true
         };
-        if let Some(reference)=&self.reference{
-            return Some(reference.chunks_exact(self.initial.len()).enumerate().all(|(t,row)|check(t,row)));
+        if let Some(reference) = &self.reference {
+            return Some(
+                reference
+                    .chunks_exact(self.initial.len())
+                    .enumerate()
+                    .all(|(t, row)| check(t, row)),
+            );
         }
         self.drive(check)
     }
@@ -676,14 +694,14 @@ mod tests {
         assert_eq!(p.verify(&[&h]), Some(true));
     }
     #[test]
-    fn cache_matches_live(){
-        let mut v=sample();
-        v["cache_reference"]=json!(true);
-        let p=Spatial::build(serde_json::from_value(v).unwrap()).unwrap();
-        let mut a=p.reference.clone().unwrap();
-        assert_eq!(p.verify(&[&a]),Some(true));
-        a[8]+=1e-7;
-        assert_eq!(p.verify(&[&a]),Some(false));
+    fn cache_matches_live() {
+        let mut v = sample();
+        v["cache_reference"] = json!(true);
+        let p = Spatial::build(serde_json::from_value(v).unwrap()).unwrap();
+        let mut a = p.reference.clone().unwrap();
+        assert_eq!(p.verify(&[&a]), Some(true));
+        a[8] += 1e-7;
+        assert_eq!(p.verify(&[&a]), Some(false));
     }
     #[test]
     fn membrane() {
