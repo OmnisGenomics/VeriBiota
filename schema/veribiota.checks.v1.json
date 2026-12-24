@@ -25,6 +25,7 @@
     "canonicalization": { "$ref": "#/definitions/canonicalization" },
     "modelHash": { "$ref": "#/definitions/sha256Tag" },
     "generatedAt": { "type": "string", "format": "date-time" },
+    "species": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "\\S" } },
     "checks": {
       "type": "array",
       "minItems": 1,
@@ -32,14 +33,28 @@
         "oneOf": [
           { "$ref": "#/definitions/positivityCounts" },
           { "$ref": "#/definitions/positivityConc" },
-          { "$ref": "#/definitions/linearInvariant" }
+          { "$ref": "#/definitions/linearInvariant" },
+          { "$ref": "#/definitions/expression" }
         ]
       }
     },
     "signature": { "$ref": "#/definitions/signature" }
   },
   "additionalProperties": false,
+  "if": {
+    "properties": { "checks": { "contains": { "$ref": "#/definitions/expression" } } }
+  },
+  "then": { "required": ["species"] },
   "definitions": {
+    "expression": {
+      "type": "object",
+      "required": ["type", "formula"],
+      "properties": {
+        "type": { "const": "expression" },
+        "formula": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      },
+      "additionalProperties": false
+    },
     "sha256Tag": {
       "type": "string",
       "pattern": "^sha256:[0-9a-fA-F]{64}$"
@@ -120,6 +135,7 @@
         "proofId": { "type": "string" },
         "weights": { "$ref": "#/definitions/weights" },
         "tolerance": { "$ref": "#/definitions/tolerance" },
+        "baseline": { "type": "number" },
         "strict": { "type": "boolean" }
       },
       "additionalProperties": false
