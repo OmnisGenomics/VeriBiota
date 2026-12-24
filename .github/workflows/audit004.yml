@@ -13,11 +13,65 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
-          for m in engine/biosim-checks adapters/rust; do
-            cargo metadata --format-version 1 --manifest-path "$m/Cargo.toml" >/dev/null
-            echo START_LOCK
-            base64 -w0 "$m/Cargo.lock"
-            echo
-            echo END_LOCK
+      - name: Verify pin and build independent drivers
+        run: |
+          git diff --exit-code 4fb9de3e2c48d2d9d8c2f4e1e7dcbfb839b3de71 HEAD -- tests/audit001 tests/audit003
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install "$(cat lean-toolchain)"
+          export LEAN_PATH="$PWD"
+          for m in Biosim/IO/Shared Biosim/IO/Checks Biosim/Engine/Checks tests/audit003/Batch; do
+            lean -o "$m.olean" "$m.lean"
           done
+          cp tests/audit003/batch.rs engine/biosim-checks/src/bin/batch.rs
+          cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin batch --bin biosim-eval
+          cargo test --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target
+          cargo check --locked --manifest-path adapters/rust/Cargo.toml
+      - name: Compare exact reference and replay
+        shell: bash
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH" LEAN_PATH="$PWD"
+          python3 tests/audit003/reference.py generate > frozen
+          echo 'e5478b90d39276392b9317fb12042833bae589d6cc96015e89380ab4dbb438f3  frozen' | sha256sum -c
+          python3 tests/audit004/holdout.py > holdout
+          sha256sum frozen holdout
+          for f in frozen holdout; do
+            cp "$f" cases
+            for k in out replay; do
+              lean --run tests/audit003/Batch.lean < cases > lean.$k
+              target/debug/batch < cases > rust.$k
+            done
+            cmp lean.out lean.replay
+            cmp rust.out rust.replay
+            python3 tests/audit003/reference.py score | tee "$f.log"
+          done
+          python3 - <<'PY'
+          import json
+          for name in ('frozen','holdout'):
+              t=json.loads(next(l.split(' ',2)[2] for l in open(name+'.log') if l.startswith('RESULT total ')))
+              assert t['cases']==100000 and all(v==0 for k,v in t.items() if k not in ('cases','bad')),t
+          PY
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
+      - name: Build pinned Lean verifier
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install "$(cat lean-toolchain)"
+          lake exe cache get
+          lake build veribiota
+      - name: Combined baseline
+        run: |
+          python3 tests/audit001/run.py both | tee audit.log
+          grep -Fx 'TOTAL rust numeric flag 14' audit.log
+          grep -Fx 'TOTAL rust valid clean 10' audit.log
+          grep -Fx 'TOTAL cli input reject 14' audit.log
+          grep -Fx 'TOTAL cli numeric reject 14' audit.log
+          grep -Fx 'TOTAL cli valid accept 10' audit.log
+      - name: Exercise simulation
+        run: .lake/build/bin/veribiota simulate --steps 100
