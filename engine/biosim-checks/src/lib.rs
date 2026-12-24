@@ -331,7 +331,40 @@ pub struct Evaluator {
     inner: StubChecks,
 }
 
+/// Caller-owned, bounded cache. Keys include the complete checks bundle,
+/// including column order. Only successfully parsed plans enter the cache.
+pub struct PlanCache {
+    capacity: usize,
+    entries: std::collections::VecDeque<(String, std::sync::Arc<Evaluator>)>,
+}
+
+impl PlanCache {
+    pub fn new(capacity: usize) -> Self {
+        Self { capacity, entries: Default::default() }
+    }
+
+    pub fn load(&mut self, json: &str) -> Result<std::sync::Arc<Evaluator>> {
+        if let Some(i) = self.entries.iter().position(|(key,_)| key == json) {
+            let entry = self.entries.remove(i).unwrap();
+            let plan = entry.1.clone();
+            self.entries.push_front(entry);
+            return Ok(plan)
+        }
+        let plan = std::sync::Arc::new(Evaluator::from_json(json)?);
+        if self.capacity != 0 {
+            if self.entries.len() == self.capacity { self.entries.pop_back(); }
+            self.entries.push_front((json.to_owned(), plan.clone()));
+        }
+        Ok(plan)
+    }
+}
+
 impl Evaluator {
+    /// One result per input, including invalid or indeterminate rows.
+    pub fn evaluate_batch(&self, rows: &[Snapshot<'_>]) -> Vec<Outcome> {
+        rows.iter().map(|row| self.inner.evaluate(row)).collect()
+    }
+
     pub fn from_json(checks_json: &str) -> Result<Self> {
         let mut inner = StubChecks::default();
         inner.load_checks(checks_json, SigMode::Unsigned)?;
@@ -914,4 +947,23 @@ mod tests {
         assert!(!out.violated);
         assert!(out.max_abs_drift < 1e-6);
     }
+}
+
+#[test]
+fn cache_and_batch_preserve_order() {
+    let mut c = PlanCache::new(1);
+    let raw = r#"{"modelHash":"a","species":["X","Y"],"checks":[{"type":"expression","formula":"X < Y"}]}"#;
+    let e = c.load(raw).unwrap();
+    assert!(c.load("bad").is_err());
+    assert!(std::sync::Arc::ptr_eq(&e,&c.load(raw).unwrap()));
+    let rows = [
+        Snapshot { t: 1., conc: Some(&[1.,2.]), counts: None },
+        Snapshot { t: 2., conc: None, counts: Some(&[3,2]) },
+        Snapshot { t: 3., conc: None, counts: None },
+    ];
+    let v = e.evaluate_batch(&rows);
+    assert_eq!(v.len(),3);
+    assert!(!v[0].violated && v[1].violated && v[2].violated);
+    assert!(c.load(&raw.replace(r#""X","Y""#,r#""Y","X""#)).unwrap().evaluate_batch(&rows)[0].violated);
+    assert!(!std::sync::Arc::ptr_eq(&e,&c.load(raw).unwrap()));
 }
