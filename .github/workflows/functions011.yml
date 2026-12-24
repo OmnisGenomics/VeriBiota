@@ -1,4 +1,4 @@
-name: Functions 011
+name: Optimized Functions 011
 on:
   push:
     paths: ['.github/workflows/functions011.yml']
