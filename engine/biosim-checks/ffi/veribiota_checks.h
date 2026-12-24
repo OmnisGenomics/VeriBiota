@@ -28,7 +28,8 @@ int veribiota_checks_init(const char *jwks_json,
                           const char *checks_json,
                           int sig_mode);
 
-// Returns 0 on success, 2 on invariant violation, -1 on internal errors.
+// Returns 0 on success, 2 on invariant violation, 3 if an expression is
+// indeterminate, -1 on internal errors. Both 2 and 3 set violated for legacy callers.
 int veribiota_checks_eval(const VeribiotaSnapshot *snap,
                           VeribiotaOutcome *out);
 
