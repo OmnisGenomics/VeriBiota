@@ -192,12 +192,14 @@ def verifyResults (checksPath resultsPath : FilePath) : IO UInt32 := do
           return (3 : UInt32) -- signature-mismatch (treat digest mismatch as sig error)
     | none => pure ()
   -- A successful process can still report a failed scientific check.
-  let debugEval := FilePath.mk "target/debug/biosim-eval"
-  let releaseEval := FilePath.mk "target/release/biosim-eval"
-  let debugExists ← debugEval.pathExists
-  let releaseExists ← releaseEval.pathExists
-  if releaseExists || debugExists then
-    let exe := if releaseExists then releaseEval else debugEval
+  let name := if System.Platform.isWindows then "biosim-eval.exe" else "biosim-eval"
+  let sibling := ((← IO.appPath).parent.getD (FilePath.mk ".")) / name
+  let releaseEval := FilePath.mk "target/release" / name
+  let debugEval := FilePath.mk "target/debug" / name
+  let exe ← if ← sibling.pathExists then pure sibling
+            else if ← releaseEval.pathExists then pure releaseEval
+            else pure debugEval
+  if ← exe.pathExists then
     let child ← IO.Process.output
       { cmd := exe.toString
         , args := #[
@@ -218,7 +220,7 @@ def verifyResults (checksPath resultsPath : FilePath) : IO UInt32 := do
         IO.eprintln "Invalid biosim-eval verdict"
         return (1 : UInt32)
   else
-    IO.eprintln "biosim-eval not found (expected under target/{debug,release})."
+    IO.eprintln "biosim-eval not found (expected beside the CLI or under target/{debug,release})."
     IO.eprintln "Build it with cargo (engine/biosim-checks) before verifying results."
     return (1 : UInt32)
   if processed = 0 then
