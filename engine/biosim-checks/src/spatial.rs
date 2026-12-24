@@ -304,4 +304,18 @@ mod tests{
   let mut h=p.initial.clone();h.extend([0.8125,0.1875].repeat(4));
   assert_eq!(p.verify(&[&h]),Some(true));
  }
+ #[test]fn membrane(){
+  let mut v=sample();
+  v["labels"]=json!([1,2,1,2,1,2,1,2]);
+  v["volumes"]=json!({"v":1,"w":2});
+  v["interfaces"]=json!({"m":["v","w"]});
+  v["species"][0]["initial"]=json!(1);
+  v["species"].as_array_mut().unwrap().push(json!({"name":"b","domain":"w","diffusion":0,"initial":0}));
+  v["reactions"]=json!([{"domain":"m","formula":"k*(a-b)","changes":{"a":-1,"b":1},"reversible":true}]);
+  let p=Spatial::build(serde_json::from_value(v).unwrap()).unwrap();
+  let mut a=[1.,0.].repeat(4);a.extend([0.890625,0.].repeat(4));
+  let mut b=vec![0.;8];b.extend([0.,0.109375].repeat(4));
+  assert_eq!(p.verify(&[&a,&b]),Some(true));
+  a[9]=1e-13;assert_eq!(p.verify(&[&a,&b]),Some(false));
+ }
 }
