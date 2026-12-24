@@ -30,7 +30,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             curl -fsSL https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-pc-windows-msvc.zip -o elan.zip
-            unzip -o elan.zip
+            python -m zipfile -e elan.zip .
             ./elan-init.exe -y --default-toolchain none
           else
             curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
