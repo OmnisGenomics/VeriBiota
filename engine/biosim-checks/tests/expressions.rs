@@ -25,7 +25,7 @@ fn exact_decimals_and_binary_inputs() {
 
 #[test]
 fn malformed_or_undefined_is_never_success() {
-    for source in ["A == X","X > 0 > Y", "exp(X) == Y", "X^33 == Y"] {
+    for source in ["A == X","X > 0 > Y", "unknown(X) == Y", "X^33 == Y"] {
         assert!(Evaluator::from_json(&bundle(source)).is_err());
     }
     let e = Evaluator::from_json(&bundle("1/X <= Y")).unwrap();
@@ -52,4 +52,19 @@ fn ffi_reloads_formula_and_checks_both_channels() {
         assert_eq!(out.violated, expected == 2);
     }
     veribiota_checks_free();
+}
+
+#[test]
+fn intervals_and_domains() {
+    for (source, bad, uncertain) in [
+        ("sqrt(X) == 2", false,false), ("log(X) > 1",false,false),
+        ("exp(Y) == exp(Y)",true,true), ("sin(X)^2+cos(X)^2 == 1",true,true),
+        ("pow(X,1/2) > 3",true,false), ("exp(1000) > 0",true,true),
+        ("abs(log(exp(Y))-Y) < 1/1000000",false,false),
+        ("0*(1/(X-4)) == 0",true,false)
+    ] {
+        let e = Evaluator::from_json(&bundle(source)).unwrap();
+        let r = e.evaluate_counts(0., &[1,4]);
+        assert_eq!((r.violated,r.indeterminate),(bad,uncertain),"{source}");
+    }
 }
