@@ -1,3 +1,4 @@
+mod expression;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive};
 use anyhow::{anyhow, Context, Result};
@@ -76,6 +77,8 @@ struct Tolerance {
 #[derive(Deserialize, Clone, Serialize)]
 #[serde(tag = "type")]
 enum CheckSpec {
+    #[serde(rename = "expression")]
+    Expression(ExpressionSpec),
     #[serde(rename = "positivity_counts")]
     PosCounts { species: Vec<String> },
     #[serde(rename = "positivity_conc")]
@@ -98,6 +101,12 @@ enum CheckSpec {
     },
 }
 
+#[derive(Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ExpressionSpec {
+    formula: String,
+}
+
 #[derive(Default, Clone)]
 struct ParsedInvariant {
     weights: Vec<(usize, i64)>,
@@ -111,6 +120,7 @@ struct ParsedInvariant {
 #[derive(Default)]
 struct StubChecks {
     model_hash: String,
+    expressions: Vec<expression::Plan>,
     invariants: Vec<ParsedInvariant>,
     species_index: HashMap<String, usize>,
     count_limits: Vec<(usize, f64)>,
@@ -123,6 +133,9 @@ impl RuntimeChecks for StubChecks {
             serde_json::from_str(checks_json).context("parse checks bundle JSON")?;
         self.model_hash = bundle.model_hash;
         // Legacy demo bundles omit the order. Only the fixed SIR layout is implicit.
+        if bundle.species.is_empty() && bundle.checks.iter().any(|c| matches!(c, CheckSpec::Expression(_))) {
+            return Err(anyhow!("expressions require an explicit species order"));
+        }
         let names = if bundle.species.is_empty() {
             vec!["S".to_owned(), "I".to_owned(), "R".to_owned()]
         } else {
@@ -135,10 +148,15 @@ impl RuntimeChecks for StubChecks {
             }
         }
         self.invariants.clear();
+        self.expressions.clear();
         self.count_limits.clear();
         self.conc_limits.clear();
         for check in bundle.checks {
             let (species, limit, limits) = match check {
+                CheckSpec::Expression(spec) => {
+                    self.expressions.push(expression::Plan::parse(&spec.formula, &self.species_index)?);
+                    continue;
+                }
                 CheckSpec::LinInv { weights, tolerance, strict, baseline, .. } => {
                     if !matches!(tolerance.mode.as_str(), "absolute" | "relative")
                         || tolerance.value < 0.0 {
@@ -257,7 +275,7 @@ impl StubChecks {
         if (snap.counts.is_none() && snap.conc.is_none())
             || (counts && !conc && snap.counts.is_none())
             || (conc && !counts && snap.conc.is_none())
-            || (!counts && !conc && self.invariants.is_empty()) {
+            || (!counts && !conc && self.invariants.is_empty() && self.expressions.is_empty()) {
             return Err(anyhow!("missing required state or checks"));
         }
         if let Some(values) = snap.counts {
@@ -282,6 +300,9 @@ impl StubChecks {
                 outcome.any_neg = true;
                 outcome.violated = true;
             }
+        }
+        for plan in &self.expressions {
+            outcome.violated |= !plan.accepts(values)?;
         }
         for inv in &self.invariants {
             let (exceeds, abs) = inv.native_drift(values)
