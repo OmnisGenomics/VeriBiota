@@ -1,0 +1,52 @@
+name: Boundaries 011
+on:
+  push:
+    paths: ['.github/workflows/boundaries011.yml']
+    branches: [perf/veribiota-011]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate and score
+        run: |
+          python -m pip install gmpy2==2.2.1
+          python tests/audit011/boundary.py
+          python -c "import hashlib,pathlib; p=pathlib.Path; p('inputs.sha').write_bytes(hashlib.sha256(p('boundary.txt').read_bytes()).digest())"
+          cp boundary.txt oracle.bin engine/biosim-checks/
+          cat tests/audit011/probe.rs >> engine/biosim-checks/src/expression.rs
+          cargo test --locked --release --manifest-path engine/biosim-checks/Cargo.toml --lib qualification_011 -- --nocapture
+          cp engine/biosim-checks/{decisions,depths}.bin .
+          cmp decisions.bin oracle.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outputs-${{ matrix.os }}
+          path: |
+            *.bin
+            inputs.sha
+          retention-days: 7
+  compare:
+    needs: measure
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          for f in inputs.sha oracle.bin depths.bin decisions.bin; do
+            cmp "outputs-ubuntu-24.04/$f" "outputs-windows-2022/$f"
+          done
