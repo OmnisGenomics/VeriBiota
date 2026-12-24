@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Lean
+      - name: Build and exercise standalone tools
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             curl -fsSL https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-pc-windows-msvc.zip -o elan.zip
