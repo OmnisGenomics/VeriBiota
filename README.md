@@ -11,6 +11,17 @@ It combines:
 - **Runtime enforcement**: a Rust evaluator (`biosim-eval`) plus adapters for integrating invariant checks into engines.
 - **EditDAG integration**: a Lean-free Python adapter for JSON-only checks + Lean suite generation, plus a reusable GitHub Action.
 
+## Fast builds
+
+Use the [independent build targets](docs/cli.md) for imports and verification.
+Only the full profile and proof workflows need Mathlib.
+
+```bash
+elan toolchain install "$(cat lean-toolchain)"
+lake -f runtime.lean build veribiota-import veribiota-runtime
+cargo build --locked --release --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
+```
+
 ## CLI surfaces
 - **Lean CLI** (this repo / releases): `./veribiota …` (or `veribiota …` from a release bundle)
   - Emit/import artifacts, canonicalize, sign, verify, run profile checks, simulate, and verify results.
@@ -37,7 +48,7 @@ Profiles listed but not yet routed in `veribiota check`: `read_set_conservation_
 
 ### Emit / import / verify canonical artifacts (Lean CLI)
 - Emit demo bundle (model + certificate + checks): `./veribiota --emit-all --out build/artifacts`
-- Import a model then emit: `./veribiota import --in <model.json> --emit-all --out build/artifacts`
+- Import a model with `./veribiota import --in model.json --emit-model --out build/imported`. This writes a normalized model and unsigned structural receipt. Only the built-in demo emits the SIR example certificate.
 - Canonicalize artifacts: `./veribiota --canon <checks-or-cert.json> [--out out.json]`
 - Verify checks/certs: `./veribiota verify (checks|cert) <path> [--sig-mode MODE] [--jwks jwks.json]`
 
@@ -45,7 +56,7 @@ Artifact schema IDs: `veribiota.model.v1`, `veribiota.certificate.v1`, `veribiot
 Canonicalization scheme: `veribiota-canon-v1`
 
 ### Results verification + engine integration
-- Verify results metadata (and, if `biosim-eval` is available, positivity/invariant drift): `./veribiota verify results <checks.json> <results.jsonl>`
+- Verify results metadata and numerical constraints (requires `biosim-eval`): `./veribiota verify results <checks.json> <results.jsonl>`
 - Integrate runtime checks into other engines via `engine/biosim-checks` and the ready-to-run demos in `adapters/` (C++ / Python / Rust).
 
 ### EditDAG verification tiers (Python adapter)
@@ -82,7 +93,7 @@ Copy/paste GitHub Actions snippet (pin the tag; don’t use floating `latest` in
       --snapshot-out ci_signatures/global_affine_v1.sig.json --compact
 ```
 
-Option C: build from source (Lean CLI).
+Option C uses the combined source build for profiles and proofs.
 
 ```bash
 elan toolchain install $(cat lean-toolchain)
@@ -168,7 +179,7 @@ make verify-minisign
 Build the Rust evaluator once:
 
 ```bash
-cargo build --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval --release
+cargo build --target-dir target --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval --release
 ```
 
 Then:
