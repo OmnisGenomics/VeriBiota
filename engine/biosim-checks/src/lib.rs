@@ -123,6 +123,7 @@ struct ParsedInvariant {
 struct StubChecks {
     model_hash: String,
     expressions: Vec<expression::Plan>,
+    runs: expression::Runs,
     invariants: Vec<ParsedInvariant>,
     species_index: HashMap<String, usize>,
     count_limits: Vec<(usize, f64)>,
@@ -156,7 +157,7 @@ impl RuntimeChecks for StubChecks {
         for check in bundle.checks {
             let (species, limit, limits) = match check {
                 CheckSpec::Expression(spec) => {
-                    self.expressions.push(expression::Plan::parse(&spec.formula, &self.species_index)?);
+                    self.expressions.push(expression::Plan::raw(&spec.formula, &self.species_index)?);
                     continue;
                 }
                 CheckSpec::LinInv { weights, tolerance, strict, baseline, .. } => {
@@ -195,6 +196,8 @@ impl RuntimeChecks for StubChecks {
                 limits.push((*idx, limit));
             }
         }
+        self.runs.extract(&mut self.expressions);
+        expression::compile(&mut self.expressions);
         Ok(())
     }
 
@@ -277,7 +280,7 @@ impl StubChecks {
         if (snap.counts.is_none() && snap.conc.is_none())
             || (counts && !conc && snap.counts.is_none())
             || (conc && !counts && snap.conc.is_none())
-            || (!counts && !conc && self.invariants.is_empty() && self.expressions.is_empty()) {
+            || (!counts && !conc && self.invariants.is_empty() && self.expressions.is_empty() && self.runs.empty()) {
             return Err(anyhow!("missing required state or checks"));
         }
         if let Some(values) = snap.counts {
@@ -303,15 +306,8 @@ impl StubChecks {
                 outcome.violated = true;
             }
         }
-        for plan in &self.expressions {
-            match plan.accepts(values)? {
-                Some(ok) => outcome.violated |= !ok,
-                None => {
-                    outcome.indeterminate = true;
-                    outcome.violated = true; // conservative legacy failure flag
-                }
-            }
-        }
+        outcome.violated |= !self.runs.passes(values);
+        expression::evaluate(&self.expressions,values,outcome)?;
         for inv in &self.invariants {
             let (exceeds, abs) = inv.native_drift(values)
                 .unwrap_or_else(|| inv.wide_drift(values));
@@ -966,4 +962,37 @@ fn cache_and_batch_preserve_order() {
     assert!(!v[0].violated && v[1].violated && v[2].violated);
     assert!(c.load(&raw.replace(r#""X","Y""#,r#""Y","X""#)).unwrap().evaluate_batch(&rows)[0].violated);
     assert!(!std::sync::Arc::ptr_eq(&e,&c.load(raw).unwrap()));
+}
+
+/// Evaluate a dense row-major matrix under one locked plan. Each status
+/// describes one row. A nonzero call result invalidates the whole output.
+///
+/// # Safety
+/// The caller supplies aligned, non-overlapping arrays valid for the entire
+/// call, with rows*width inputs and rows writable status bytes.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_checks_batch(
+    data: *const std::ffi::c_void, rows: usize, width: usize,
+    counts: c_int, status: *mut u8,
+) -> c_int {
+    if rows == 0 || width == 0 || !matches!(counts,0|1) ||
+        data.is_null() || status.is_null() || (data as usize)%8 != 0 ||
+        rows > (isize::MAX as usize)/8/width { return -1 }
+    let Ok(guard) = state().lock() else { return -1 };
+    let Some(engine) = guard.as_ref() else { return -1 };
+    if engine.species_index.len()!=width { return -1 }
+    for i in 0..rows {
+        let mut row = Snapshot { t:0., counts:None, conc:None };
+        if counts == 1 {
+            row.counts = Some(std::slice::from_raw_parts(data.cast::<i64>().add(i*width),width));
+        } else {
+            row.conc = Some(std::slice::from_raw_parts(data.cast::<f64>().add(i*width),width));
+        }
+        let mut out = Outcome::default();
+        *status.add(i) = if engine.check_snapshot(&row,&mut out).is_err() { 1 }
+            else if out.indeterminate { 3 }
+            else if out.violated { 2 }
+            else { 0 };
+    }
+    0
 }
