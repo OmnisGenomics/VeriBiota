@@ -1,4 +1,5 @@
 //! Bounded, data-only predicate language. Parse names and constants once.
+mod interval;
 use anyhow::{anyhow, ensure, Result};
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
@@ -26,7 +27,12 @@ impl Q {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Function { Exp, Log, Sin, Cos, Sqrt }
+
 enum Node {
+    Exact(Box<Node>),
+    Call(Function, Box<Node>),
     Input(usize),
     Constant(Q),
     Abs(Box<Node>),
@@ -36,11 +42,12 @@ enum Node {
 }
 
 #[derive(Clone, Copy)]
-enum Op { Add, Sub, Mul, Div, Min, Max }
+enum Op { Pow, Add, Sub, Mul, Div, Min, Max }
 
 impl Node {
     fn eval(&self, state: &[f64]) -> Result<Q> {
         match self {
+            Self::Call(..) | Self::Exact(_) => unreachable!(),
             Self::Input(i) => Ok(Q::binary(state[*i])),
             Self::Constant(q) => Ok(q.clone()),
             Self::Neg(x) => { let Q(n,d) = x.eval(state)?; Ok(Q(-n,d)) }
@@ -55,6 +62,7 @@ impl Node {
                 let a = l.eval(state)?;
                 let b = r.eval(state)?;
                 match op {
+                    Op::Pow => unreachable!(),
                     Op::Add => Q(a.0*&b.1 + b.0*&a.1, a.1*b.1),
                     Op::Sub => Q(a.0*&b.1 - b.0*&a.1, a.1*b.1),
                     Op::Mul => Q(a.0*b.0, a.1*b.1),
@@ -71,7 +79,61 @@ impl Node {
 }
 
 enum Test { Eq, Ne, Lt, Le, Gt, Ge }
-pub(super) struct Plan(Node, Test, Node);
+pub(super) struct Plan(Node, Test, Node, bool);
+
+impl Test {
+    fn matches(&self, ord: Ordering) -> bool {
+        match self {
+            Test::Eq => ord.is_eq(), Test::Ne => !ord.is_eq(),
+            Test::Lt => ord.is_lt(), Test::Le => ord.is_le(),
+            Test::Gt => ord.is_gt(), Test::Ge => ord.is_ge(),
+        }
+    }
+}
+
+impl Node {
+    fn rational(&self) -> bool {
+        match self {
+            Self::Call(..) | Self::Pair(Op::Pow, ..) => false,
+            Self::Pair(_,a,b) => a.rational() && b.rational(),
+            Self::Neg(a) | Self::Abs(a) | Self::Power(a,_) => a.rational(),
+            _ => true,
+        }
+    }
+
+    // Fold only successful rational constants. Never erase a potentially undefined operand.
+    fn fold(self) -> Self {
+        let result = match self {
+            Self::Pair(op,a,b) => Self::Pair(op,Box::new(a.fold()),Box::new(b.fold())),
+            Self::Neg(a) => Self::Neg(Box::new(a.fold())),
+            Self::Abs(a) => Self::Abs(Box::new(a.fold())),
+            Self::Power(a,p) => Self::Power(Box::new(a.fold()),p),
+            Self::Call(f,a) => Self::Call(f,Box::new(a.fold())),
+            x => return x,
+        };
+        let constant = match &result {
+            Self::Pair(op,a,b) => !matches!(op,Op::Pow) && matches!(**a,Self::Constant(_)) && matches!(**b,Self::Constant(_)),
+            Self::Neg(a) | Self::Abs(a) | Self::Power(a,_) => matches!(**a,Self::Constant(_)),
+            _ => false,
+        };
+        if constant {
+            if let Ok(q) = result.eval(&[]) { return Self::Constant(q) }
+        }
+        result
+    }
+
+    fn group(self) -> Self {
+        if self.rational() { return Self::Exact(Box::new(self)) }
+        match self {
+            Self::Pair(op,a,b) => Self::Pair(op,Box::new(a.group()),Box::new(b.group())),
+            Self::Neg(a) => Self::Neg(Box::new(a.group())),
+            Self::Abs(a) => Self::Abs(Box::new(a.group())),
+            Self::Power(a,p) => Self::Power(Box::new(a.group()),p),
+            Self::Call(f,a) => Self::Call(f,Box::new(a.group())),
+            _ => unreachable!(),
+        }
+    }
+}
 
 struct Parser<'a> {
     rest: &'a str,
@@ -125,9 +187,14 @@ impl Parser<'_> {
                 let a = Box::new(self.expr(0,depth+1)?);
                 let call = match name {
                     "abs" => Node::Abs(a),
-                    "min" | "max" => {
+                    "exp" => Node::Call(Function::Exp,a),
+                    "log" => Node::Call(Function::Log,a),
+                    "sin" => Node::Call(Function::Sin,a),
+                    "cos" => Node::Call(Function::Cos,a),
+                    "sqrt" => Node::Call(Function::Sqrt,a),
+                    "min" | "max" | "pow" => {
                         ensure!(self.take(","), "expected comma");
-                        let op = if name == "min" { Op::Min } else { Op::Max };
+                        let op = if name == "pow" { Op::Pow } else if name == "min" { Op::Min } else { Op::Max };
                         Node::Pair(op,a,Box::new(self.expr(0,depth+1)?))
                     }
                     _ => return Err(anyhow!("unsupported function {name}")),
@@ -175,15 +242,21 @@ impl Plan {
             else { return Err(anyhow!("expected comparison")) };
         let right = p.expr(0,0)?;
         ensure!(p.rest.trim().is_empty(), "unexpected trailing expression");
-        Ok(Self(left,test,right))
+        let (left,right) = (left.fold(),right.fold());
+        if left.rational() && right.rational() {
+            Ok(Self(left,test,right,false))
+        } else {
+            Ok(Self(left.group(),test,right.group(),true))
+        }
     }
 
-    pub(super) fn accepts(&self, state: &[f64]) -> Result<bool> {
-        let ord = self.0.eval(state)?.cmp(&self.2.eval(state)?);
-        Ok(match self.1 {
-            Test::Eq => ord.is_eq(), Test::Ne => !ord.is_eq(),
-            Test::Lt => ord.is_lt(), Test::Le => ord.is_le(),
-            Test::Gt => ord.is_gt(), Test::Ge => ord.is_ge(),
+    pub(super) fn accepts(&self, state: &[f64]) -> Result<Option<bool>> {
+        if !self.3 {
+            return Ok(Some(self.1.matches(self.0.eval(state)?.cmp(&self.2.eval(state)?))))
+        }
+        Ok(match (self.0.interval(state)?, self.2.interval(state)?) {
+            (Some(a),Some(b)) => a.compare(&self.1,&b),
+            _ => None,
         })
     }
 }
