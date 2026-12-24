@@ -2,7 +2,7 @@
 
 This repository ships two entrypoints:
 
-- `./veribiota` — the Lean-built CLI (wrapper around `lake exe veribiota`).
+- `./veribiota` — source launcher. It routes imports and runtime commands to independent tools. Profile checks and `VERIBIOTA_ARGS_JSON` use the combined CLI.
 - `veribiota` — the Python EditDAG adapter CLI (installed via `python -m pip install .`).
 
 If you install the Python package, use `./veribiota` for the Lean CLI examples below to avoid name conflicts.
@@ -12,11 +12,15 @@ For stable exit codes and how failures surface in CI, see [`docs/FAILURE_MODES.m
 ## Install & Build (Lean CLI)
 ```bash
 elan toolchain install $(cat lean-toolchain)
-lake update && lake build
+lake -f runtime.lean build veribiota-import veribiota-runtime
 ./veribiota --help
 ```
 
-## Emit Artifacts
+The targets can be built individually. Both use the pinned Lean standard toolchain, without a Mathlib checkout. The alternate Lake manifest is isolated under .lake and may produce a deprecation warning on Lean 4.9. To build the proof library use `lake exe cache get` and `lake build Biosim`. Build the combined CLI with `lake build veribiota`.
+
+For repeated execution call the binaries in `.lake/tools/bin` directly. Put the Rust evaluator beside the runtime. The importer takes `--in` directly. Use the combined CLI for profiles. The tools expect SHA-256 command line utilities on PATH. Signing also requires OpenSSL.
+
+## Emit demo artifacts
 ```bash
 ./veribiota --emit-all --out build/artifacts
 # Writes:
@@ -55,12 +59,16 @@ export VERIBIOTA_SIG_KEY=~/veribiota-secrets/veribiota_ed25519.pem
 ./veribiota --emit-all --out build/artifacts
 ```
 
-## Import external model → full bundle
+## Import an external model
+
 ```bash
-./veribiota import --in Biosim/Examples/Model/sir.model.json \
-  --emit-all --out build/artifacts
-# honors --sig-mode / --sign-key / --sign-kid just like --emit-all
+./veribiota import --in model.json --emit-model --out build/imported
+.lake/tools/bin/veribiota-import --in model.json --emit-model --out build/second
 ```
+
+The importer writes `models/<id>.json` and `imports/<id>.json` with SHA-256 sidecars. The receipt records the normalized model hash and exact output file digest. It reports structural validation only. No mathematical proof or runtime check is inferred from a rate tag. Use distinct, nonempty species names and a filename-safe identifier.
+
+For imports, legacy `--emit-all` aliases `--emit-model`. Requests for checks or signed imports fail. Existing checks or certificates with the same ID block output. Use a fresh directory and treat earlier SIR evidence attached to arbitrary imports as invalid. The standalone demo emission command above remains available.
 
 ## Verify Certificates & Checks
 ```bash
@@ -81,7 +89,7 @@ If you emitted **unsigned** artifacts (default), verify in unsigned mode:
 ## Results Verification
 Requires the Rust helper (`biosim-eval`). Build it once with:
 ```bash
-cargo build --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval --release
+cargo build --target-dir target --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval --release
 ```
 
 ```bash
@@ -96,7 +104,7 @@ cargo build --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval --
 #   4 = invalid checks JSON (schema/parse error)
 ```
 
-The verifier requires `biosim-eval` under `target/{release,debug}`. If you just
+The verifier requires `biosim-eval` beside the runtime or under `target/{release,debug}`. If you just
 want the “build it if needed then run” path, use `make verify-results`. See
 `docs/simulator-integration.md` for adapter options.
 
@@ -111,7 +119,7 @@ want the “build it if needed then run” path, use `make verify-results`. See
 ./veribiota verify results build/artifacts/checks/sir-demo.json build/results/sir-ssa.jsonl
 
 # Optional: evaluate drift/positivity with Rust helper (if built)
-cargo build --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval
+cargo build --target-dir target --manifest-path engine/biosim-checks/Cargo.toml --bin biosim-eval
 ./target/debug/biosim-eval --checks build/artifacts/checks/sir-demo.json --results build/results/sir-sim.jsonl
 ./target/debug/biosim-eval --json --checks build/artifacts/checks/sir-demo.json --results build/results/sir-sim.jsonl
 
