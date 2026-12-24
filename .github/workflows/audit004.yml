@@ -1,0 +1,23 @@
+name: VERIBIOTA-004 exact
+on:
+  push:
+    branches: [fix/veribiota-004-exact]
+    paths: ['.github/workflows/audit004.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          for m in engine/biosim-checks adapters/rust; do
+            cargo metadata --format-version 1 --manifest-path "$m/Cargo.toml" >/dev/null
+            echo START_LOCK
+            base64 -w0 "$m/Cargo.lock"
+            echo
+            echo END_LOCK
+          done
