@@ -1,4 +1,4 @@
-name: Million 011
+name: Optimized Million 011
 on:
   push:
     paths: ['tests/audit007/fresh.py','.github/workflows/audit011.yml']
