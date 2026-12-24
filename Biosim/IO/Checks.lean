@@ -86,6 +86,7 @@ structure LinearInvariantSpec where
   weights : List (String × Int)
   tolerance : Tolerance
   strict : Bool := false
+  baseline : Float := 0.0
   deriving Repr
 
 structure PositivityCounts where
@@ -144,7 +145,7 @@ def toJson : Check → Json
           base ++ [("strict", Json.bool true)]
         else
           base
-      Json.mkObj base
+      Json.mkObj (if spec.baseline == 0.0 then base else base ++ [("baseline", jsonFromFloat! spec.baseline)])
 
 end Check
 
@@ -265,13 +266,16 @@ private def parseCheck (json : Json) : Except String Check := do
       let weights ← parseWeights weightsJson
       let toleranceJson ← json.getObjVal? "tolerance"
       let tol ← parseTolerance toleranceJson
+      let baseline ← match json.getObjVal? "baseline" with
+        | .error _ => pure 0.0
+        | .ok _ => expectFloatField json "baseline"
       let strict :=
         match json.getObjVal? "strict" with
         | Except.ok (Json.bool b) => b
         | _ => false
       pure <|
         Check.linearInvariant
-          { name, proofId, weights, tolerance := tol, strict }
+          { name, proofId, weights, tolerance := tol, strict, baseline }
   | other =>
       Except.error s!"Unknown check type '{other}'"
 
