@@ -1,0 +1,104 @@
+name: Million 013
+on:
+  push:
+    paths: ['tests/audit007/fresh.py','.github/workflows/audit013.yml']
+    branches: [perf/veribiota-013]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check pinned implementation
+        run: git diff --exit-code 44a2ed98628272739d12e627744354f2342dce80 HEAD -- tests/audit003 tests/audit005 tests/audit006 tests/audit007
+      - name: Install Lean
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            curl -fsSL https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-pc-windows-msvc.zip -o elan.zip
+            python -m zipfile -e elan.zip .
+            ./elan-init.exe -y --default-toolchain none
+          else
+            curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install "$(tr -d '\r\n' < lean-toolchain)"
+          export LEAN_PATH=.
+          for m in Biosim/IO/Shared Biosim/IO/Checks Biosim/Engine/Checks tests/audit003/Batch; do
+            lean -o "$m.olean" "$m.lean"
+          done
+      - name: Build release and score
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH" LEAN_PATH=.
+          cp tests/audit003/batch.rs engine/biosim-checks/src/bin/batch.rs
+          cp tests/audit009/replay.rs engine/biosim-checks/src/bin/replay.rs
+          cargo build --locked --release --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin batch --bin replay
+          cat tests/audit006/probe.rs >> engine/biosim-checks/src/lib.rs
+          cargo test --release --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target -- --nocapture
+          pids=()
+          for set in frozen holdout fresh; do
+            if [[ "$set" == frozen ]]; then
+              python tests/audit005/million.py generate
+              echo '9711f76b5d52a723df0610ad34fcea9cf89c630b2b8cf6466b34a845bca3db2a  cases' | sha256sum -c
+              cp cases first
+            elif [[ "$set" == holdout ]]; then
+              python tests/audit006/holdout.py
+              echo '3ac935b8bdda68742e4c95af99cf38354f665dcda8446a85533515c412880bf5  cases' | sha256sum -c
+            else
+              python tests/audit007/fresh.py
+              echo 'bfe6395df86fd4ddc556f6057dba94cd0b9fb27d81af809051e4ca9ac1dca195  cases' | sha256sum -c
+            fi
+            sha256sum cases
+            python -c "print('INVALID',sum(open('oracle.bin','rb').read()))"
+            mkdir "$set"
+            cp cases "$set/"
+            mv oracle.bin "$set/"
+            (
+              cd "$set"
+              export LEAN_PATH=..
+              lean --run ../tests/audit003/Batch.lean < cases > lean.out &
+              lean_pid=$!
+              ../target/release/batch < cases > rust.out
+              ../target/release/replay < cases
+              for file in formula{0,1}.bin; do
+                cmp "$file" oracle.bin
+                echo "MATCH $set $file"
+              done
+              wait "$lean_pid"
+              python ../tests/audit005/million.py score
+            ) &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verdicts-${{ matrix.os }}
+          path: |
+            frozen/*.bin
+            holdout/*.bin
+            fresh/*.bin
+          retention-days: 7
+  compare:
+    needs: measure
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          for name in {frozen,holdout,fresh}/{oracle,rust0,rust1,lean0,lean1,formula0,formula1}; do
+            cmp "verdicts-ubuntu-24.04/$name.bin" "verdicts-windows-2022/$name.bin"
+            echo "MATCH $name"
+          done
