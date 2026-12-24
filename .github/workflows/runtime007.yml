@@ -1,0 +1,37 @@
+name: Runtime 007
+on:
+  push:
+    paths: ['.github/workflows/runtime007.yml']
+    branches: [perf/veribiota-007]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check pinned implementation
+        run: git diff --exit-code 3045d109e066335d98e6a521f68d5a906ea82b7a HEAD -- engine Biosim tests/audit003 tests/audit005 tests/audit006
+      - run: |
+          cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --release --lib --target-dir target
+          strip target/release/libbiosim_checks.so
+          sha256sum target/release/libbiosim_checks.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime
+          path: target/release/libbiosim_checks.so
+          retention-days: 1
