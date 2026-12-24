@@ -29,7 +29,7 @@ with open("thresholds","wb") as out:
         seen = set()
         for j in range(125000):
             a = rng.uniform(-12,12) if i == 0 else (
-                rng.uniform(-80,80) if i in (2,3) else 2**rng.uniform(-12,12))
+                rng.uniform(-80,80) if i in (2,3) else math.ldexp(rng.uniform(1,2),rng.randrange(-12,12)))
             assert a not in seen
             seen.add(a)
             x = g.mpfr(a)
