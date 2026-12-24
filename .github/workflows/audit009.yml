@@ -49,6 +49,7 @@ jobs:
           cargo build --locked --release --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin batch --bin replay
           cat tests/audit006/probe.rs >> engine/biosim-checks/src/lib.rs
           cargo test --release --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target -- --nocapture
+          pids=()
           for set in frozen holdout fresh; do
             if [[ "$set" == frozen ]]; then
               python tests/audit005/million.py generate
@@ -58,21 +59,31 @@ jobs:
               python tests/audit006/holdout.py
               echo '3ac935b8bdda68742e4c95af99cf38354f665dcda8446a85533515c412880bf5  cases' | sha256sum -c
             else
-              python tests/audit009/fresh.py
+              python tests/audit007/fresh.py
+              echo 'bfe6395df86fd4ddc556f6057dba94cd0b9fb27d81af809051e4ca9ac1dca195  cases' | sha256sum -c
             fi
             sha256sum cases
             python -c "print('INVALID',sum(open('oracle.bin','rb').read()))"
-            target/release/batch < cases > rust.out
-            target/release/replay < cases
-            for file in formula{0,1}.bin; do
-              cmp "$file" oracle.bin
-              echo "MATCH $set $file"
-            done
-            lean --run tests/audit003/Batch.lean < cases > lean.out
-            python tests/audit005/million.py score
             mkdir "$set"
-            mv *.bin "$set/"
+            cp cases "$set/"
+            mv oracle.bin "$set/"
+            (
+              cd "$set"
+              export LEAN_PATH=..
+              lean --run ../tests/audit003/Batch.lean < cases > lean.out &
+              lean_pid=$!
+              ../target/release/batch < cases > rust.out
+              ../target/release/replay < cases
+              for file in formula{0,1}.bin; do
+                cmp "$file" oracle.bin
+                echo "MATCH $set $file"
+              done
+              wait "$lean_pid"
+              python ../tests/audit005/million.py score
+            ) &
+            pids+=("$!")
           done
+          for pid in "${pids[@]}"; do wait "$pid"; done
       - uses: actions/upload-artifact@v4
         with:
           name: verdicts-${{ matrix.os }}
