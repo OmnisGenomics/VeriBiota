@@ -2,12 +2,12 @@ name: VERIBIOTA-001 baseline
 on:
   push:
     branches: [audit/veribiota-001-baseline]
-    paths: ['tests/audit001/**']
+    paths: ['tests/audit001/**', '.github/workflows/audit001.yml']
 permissions:
   contents: read
 jobs:
   baseline:
-    runs-on: [self-hosted, Linux, X64, monarchic-local, nixos]
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -18,16 +18,14 @@ jobs:
         run: git diff --exit-code 6f815627d6f9ce442f0a50bdb3d6d0cce1abc25f HEAD -- . ':!tests/audit001' ':!.github/workflows/audit001.yml'
       - name: Rust baseline
         run: |
-          nix develop --command bash -ec '
-            cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
-            python3 tests/audit001/run.py rust
-          '
-      - name: Combined baseline
+          cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
+          python3 tests/audit001/run.py rust
+      - name: Build pinned Lean verifier
         run: |
-          nix develop --command bash -ec '
-            elan toolchain install "$(cat lean-toolchain)"
-            lake update
-            lake exe cache get || true
-            lake build veribiota
-            python3 tests/audit001/run.py both
-          '
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install "$(cat lean-toolchain)"
+          lake exe cache get
+          lake build veribiota
+      - name: Combined baseline
+        run: python3 tests/audit001/run.py both
