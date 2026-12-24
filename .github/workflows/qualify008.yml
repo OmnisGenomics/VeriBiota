@@ -20,11 +20,52 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           elan toolchain install "$(cat lean-toolchain)"
-      - name: Build independent tools
+      - name: Clean and incremental builds
+        shell: bash
         run: |
-          set -x
-          time lake -f runtime.lean build veribiota-import
-          time lake -f runtime.lean build veribiota-runtime
-          test ! -d .lake/packages/mathlib
-          ./veribiota --version
+          metric() { local name=$1; shift; local t=$(date +%s%N); "$@" || return $?; echo "MEASURE $name $((($(date +%s%N)-t)/1000000)) ms"; }
+          git worktree add --detach ../import-only HEAD
+          git worktree add --detach ../runtime-only HEAD
+          git worktree add --detach ../rust-only HEAD
+          git worktree add --detach ../old 852bfe26761e5aa36f7a31c840ec1d38ef41f005
+          (cd ../import-only
+           metric importer lake -f runtime.lean build veribiota-import
+           metric importerWarm lake -f runtime.lean build veribiota-import
+           test ! -e .lake/packages/mathlib
+           test ! -e .lake/tools/lib/Biosim/CLI/Runtime.olean
+           python3 tests/audit008/imports.py .lake/tools/bin/veribiota-import
+           python3 tests/audit008/imports.py ./veribiota import)
+          (cd ../runtime-only
+           metric runtime lake -f runtime.lean build veribiota-runtime
+           metric runtimeWarm lake -f runtime.lean build veribiota-runtime
+           test ! -e .lake/packages/mathlib
+           test ! -e .lake/tools/lib/Biosim/CLI/ImportCommand.olean
+           ./veribiota --version)
+          (cd ../rust-only
+           metric rust cargo build --release --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval)
+          metric both lake -f runtime.lean build veribiota-import veribiota-runtime
+          metric bothWarm lake -f runtime.lean build veribiota-import veribiota-runtime
+          mkdir -p target/release .lake/build/bin
+          cp ../rust-only/target/release/biosim-eval target/release/
+          ln -s "$PWD/.lake/tools/bin/veribiota-runtime" .lake/build/bin/veribiota
+          python3 tests/audit001/run.py both | tee runtime.log
+          grep -Fx 'TOTAL cli input reject 14' runtime.log
+          grep -Fx 'TOTAL cli numeric reject 14' runtime.log
+          grep -Fx 'TOTAL cli valid accept 10' runtime.log
+          rm .lake/build/bin/veribiota
+          ./veribiota simulate --steps 100
           git diff --exit-code -- lake-manifest.json
+          cd ../old
+          metric dependencies lake exe cache get > ../cache.log || { tail -50 ../cache.log; exit 1; }
+          tail -1 ../cache.log
+          metric oldCompile lake build veribiota > ../compile.log || { tail -50 ../compile.log; exit 1; }
+          tail -1 ../compile.log
+          metric oldWarm lake build veribiota
+          # Same worktree and dependency cache, now link the combined compatibility CLI.
+          git checkout --detach "$GITHUB_SHA"
+          metric combinedIncremental lake build veribiota
+          python3 tests/audit008/imports.py .lake/build/bin/veribiota import
+          .lake/build/bin/veribiota check alignment global_affine_v1 examples/profiles/global_affine_v1/match.json --compact
+          .lake/build/bin/veribiota --emit-all --out demo
+          test -s demo/certificates/sir-demo.json
+          lake build Biosim.VeriBiota.Theorems
