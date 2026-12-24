@@ -1,0 +1,30 @@
+"""Disjoint 1M holdout. Run after audit005/million.py generate."""
+from pathlib import Path
+import hashlib, json
+from collections import Counter
+
+def key(j):
+    return (tuple(j["species"]),tuple(j["state"]),json.dumps(j["checks"],sort_keys=True))
+
+src=Path("tests/audit003/reference.py").read_text().split("if sys.argv")[0]
+old=set()
+with open("cases","rb") as frozen:
+    for line in frozen:
+        old.add(key(json.loads(line)))
+assert len(old)==1000000
+src=src.replace("300032027","600062030").replace("len(seen) < 10000:","len(seen) < 100000:")
+ns={"old":old}
+exec(src.replace("if key in seen:", "if key in seen or key in old:"),ns)
+seen=set()
+counts=Counter()
+with open("cases","wb") as output, open("oracle.bin","wb") as truth:
+    for j in ns["generate"]():
+        group=j.pop("group")
+        assert key(j) not in old
+        data=json.dumps(j,sort_keys=True,separators=(",",":")).encode()
+        seen.add(hashlib.sha256(data).digest())
+        output.write(data+b"\n")
+        bad=any(list(ns["failed"](j)))
+        truth.write(bytes([bad]))
+        counts[group]+=1
+assert len(seen)==1000000 and len(counts)==10 and min(counts.values())==100000
