@@ -1,0 +1,32 @@
+name: Timing 005
+on:
+  push:
+    paths: ['tests/audit005/timing.rs', '.github/workflows/timing005.yml']
+    branches: [audit/veribiota-005]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check pinned implementation
+        run: git diff --exit-code b1b6b4a1eaa2fd0afb218f7bc7b4e7056e16f16b HEAD -- engine Biosim tests/audit003
+      - name: Time release simulation
+        run: |
+          cp tests/audit005/timing.rs engine/biosim-checks/src/bin/timing.rs
+          cargo run --release --locked --manifest-path engine/biosim-checks/Cargo.toml --bin timing
