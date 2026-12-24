@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::cmp::Ordering;
 
 // Positive denominator. Avoid gcd work, bound both components after each op.
-#[derive(Clone)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct Q(BigInt, BigInt);
 
 impl Q {
@@ -27,10 +27,12 @@ impl Q {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
 enum Function { Exp, Log, Sin, Cos, Sqrt }
 
+#[derive(Clone, Hash, Eq, PartialEq)]
 enum Node {
+    Memo(usize,Box<Node>),
     Exact(Box<Node>),
     Call(Function, Box<Node>),
     Input(usize),
@@ -41,26 +43,34 @@ enum Node {
     Pair(Op, Box<Node>, Box<Node>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
 enum Op { Pow, Add, Sub, Mul, Div, Min, Max }
 
 impl Node {
-    fn eval(&self, state: &[f64]) -> Result<Q> {
+    fn eval(&self, state: &[f64]) -> Result<Q> { self.cached(state,&mut []) }
+
+    fn cached(&self, state: &[f64], cache: &mut [Option<Q>]) -> Result<Q> {
         match self {
+            Self::Memo(slot,a) => {
+                if let Some(q) = &cache[*slot] { return Ok(q.clone()) }
+                let q = a.cached(state,cache)?;
+                cache[*slot] = Some(q.clone());
+                Ok(q)
+            }
             Self::Call(..) | Self::Exact(_) => unreachable!(),
             Self::Input(i) => Ok(Q::binary(state[*i])),
             Self::Constant(q) => Ok(q.clone()),
-            Self::Neg(x) => { let Q(n,d) = x.eval(state)?; Ok(Q(-n,d)) }
-            Self::Abs(x) => { let Q(n,d) = x.eval(state)?; Ok(Q(n.abs(),d)) }
+            Self::Neg(x) => { let Q(n,d) = x.cached(state,cache)?; Ok(Q(-n,d)) }
+            Self::Abs(x) => { let Q(n,d) = x.cached(state,cache)?; Ok(Q(n.abs(),d)) }
             Self::Power(x, p) => {
-                let Q(n,d) = x.eval(state)?;
+                let Q(n,d) = x.cached(state,cache)?;
                 ensure!(*p != 0 || !n.is_zero(), "undefined 0^0");
                 ensure!(n.bits().max(d.bits()) * u64::from(*p) <= 65536, "power size limit");
                 Q(n.pow(*p),d.pow(*p)).bounded()
             }
             Self::Pair(op,l,r) => {
-                let a = l.eval(state)?;
-                let b = r.eval(state)?;
+                let a = l.cached(state,cache)?;
+                let b = r.cached(state,cache)?;
                 match op {
                     Op::Pow => unreachable!(),
                     Op::Add => Q(a.0*&b.1 + b.0*&a.1, a.1*b.1),
@@ -79,7 +89,7 @@ impl Node {
 }
 
 enum Test { Eq, Ne, Lt, Le, Gt, Ge }
-pub(super) struct Plan(Node, Test, Node, bool);
+pub(super) struct Plan(Node, Test, Node, bool, usize);
 
 impl Test {
     fn matches(&self, ord: Ordering) -> bool {
@@ -92,6 +102,30 @@ impl Test {
 }
 
 impl Node {
+    // Within one comparison, share identical non-leaf subtrees. Keep exact
+    // islands opaque when assigning interval slots. Never share across rows.
+    fn visit(&self, counts: &mut HashMap<Node,usize>) {
+        match self {
+            Self::Pair(_,a,b) => { a.visit(counts); b.visit(counts); }
+            Self::Neg(a) | Self::Abs(a) | Self::Call(_,a) | Self::Power(a,_) => a.visit(counts),
+            _ => return,
+        }
+        *counts.entry(self.clone()).or_default() += 1;
+    }
+
+    fn share(self, slots: &HashMap<Node,usize>) -> Self {
+        let slot = slots.get(&self).copied();
+        let x = match self {
+            Self::Pair(op,a,b) => Self::Pair(op,Box::new(a.share(slots)),Box::new(b.share(slots))),
+            Self::Neg(a) => Self::Neg(Box::new(a.share(slots))),
+            Self::Abs(a) => Self::Abs(Box::new(a.share(slots))),
+            Self::Power(a,p) => Self::Power(Box::new(a.share(slots)),p),
+            Self::Call(f,a) => Self::Call(f,Box::new(a.share(slots))),
+            x => x,
+        };
+        if let Some(i) = slot { Self::Memo(i,Box::new(x)) } else { x }
+    }
+
     fn rational(&self) -> bool {
         match self {
             Self::Call(..) | Self::Pair(Op::Pow, ..) => false,
@@ -243,20 +277,50 @@ impl Plan {
         let right = p.expr(0,0)?;
         ensure!(p.rest.trim().is_empty(), "unexpected trailing expression");
         let (left,right) = (left.fold(),right.fold());
-        if left.rational() && right.rational() {
-            Ok(Self(left,test,right,false))
-        } else {
-            Ok(Self(left.group(),test,right.group(),true))
-        }
+        let mixed = !(left.rational() && right.rational());
+        let (left,right) = if mixed { (left.group(),right.group()) } else { (left,right) };
+        let mut slots = HashMap::new();
+        left.visit(&mut slots);
+        right.visit(&mut slots);
+        slots.retain(|_,n| *n > 1);
+        for (idx,slot) in slots.values_mut().enumerate() { *slot = idx; }
+        if slots.is_empty() { return Ok(Self(left,test,right,mixed,0)) }
+        Ok(Self(left.share(&slots),test,right.share(&slots),mixed,slots.len()))
     }
 
-    pub(super) fn accepts(&self, state: &[f64]) -> Result<Option<bool>> {
-        if !self.3 {
-            return Ok(Some(self.1.matches(self.0.eval(state)?.cmp(&self.2.eval(state)?))))
-        }
-        Ok(match (self.0.interval(state)?, self.2.interval(state)?) {
+    fn bounded<const P: usize>(&self, state: &[f64]) -> Result<Option<bool>> {
+        let mut cache = vec![None::<interval::I<P>>; self.4];
+        Ok(match (self.0.interval(state,&mut cache)?, self.2.interval(state,&mut cache)?) {
             (Some(a),Some(b)) => a.compare(&self.1,&b),
             _ => None,
         })
     }
+
+    pub(super) fn accepts(&self, state: &[f64]) -> Result<Option<bool>> {
+        if !self.3 {
+            let mut cache = vec![None; self.4];
+            let a = self.0.cached(state,&mut cache)?;
+            let b = self.2.cached(state,&mut cache)?;
+            return Ok(Some(self.1.matches(a.cmp(&b))))
+        }
+        for run in [Self::bounded::<128>,Self::bounded::<256>,Self::bounded::<512>,Self::bounded::<1024>] {
+            if let Some(ok) = run(self,state)? { return Ok(Some(ok)) }
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+fn precision_and_sharing() {
+    let names = HashMap::from([("X".into(),0)]);
+    let p = Plan::parse("sqrt(X)+sqrt(X) > 0",&names).unwrap();
+    assert_eq!(p.4,1);
+    let row = [2f64.powi(-900)];
+    assert_eq!(p.bounded::<512>(&row).unwrap(),None);
+    assert_eq!(p.accepts(&row).unwrap(),Some(true));
+    assert_eq!(p.accepts(&[0.]).unwrap(),Some(false));
+    assert_eq!(p.accepts(&[f64::from_bits(1)]).unwrap(),None);
+    let q = Plan::parse("(X+1)*(X+1) == 4",&names).unwrap();
+    assert_eq!(q.4,1);
+    assert_eq!(q.accepts(&[1.]).unwrap(),Some(true));
 }
