@@ -211,6 +211,11 @@ def verifyResults (checksPath resultsPath : FilePath) : IO UInt32 := do
       IO.eprintln "biosim-eval failed; unable to verify results."
       IO.eprintln child.stderr
       return (1 : UInt32)
+    match Json.parse child.stdout >>= fun j => j.getObjVal? "indeterminate" with
+    | .ok (.bool true) =>
+        IO.eprintln "indeterminate expression comparison"
+        return (5 : UInt32)
+    | _ => pure ()
     match Json.parse child.stdout >>= fun j => j.getObjVal? "violated" with
     | .ok (.bool false) => pure ()
     | .ok (.bool true) =>
