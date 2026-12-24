@@ -33,6 +33,13 @@ int veribiota_checks_init(const char *jwks_json,
 int veribiota_checks_eval(const VeribiotaSnapshot *snap,
                           VeribiotaOutcome *out);
 
+// One row-major matrix, 8-byte aligned. counts=0 for double, 1 for int64.
+// Supply rows*width elements and a separate writable status[rows].
+// Return -1 on invalid arguments or missing plan. On return 0 inspect EVERY
+// status: 0 pass, 1 invalid row/domain, 2 violation, 3 indeterminate.
+int veribiota_checks_batch(const void *data, size_t rows, size_t width,
+                           int counts, unsigned char *status);
+
 void veribiota_checks_free(void);
 
 #ifdef __cplusplus
