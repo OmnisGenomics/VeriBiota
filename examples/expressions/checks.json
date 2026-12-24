@@ -1,0 +1,28 @@
+{
+  "schema": "veribiota.checks.v1",
+  "modelHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "toolchain": {
+    "lean": "4.9.0",
+    "mathlib": "v4.9.0"
+  },
+  "canonicalization": {
+    "scheme": "veribiota-canon-v1",
+    "newlineTerminated": true
+  },
+  "generatedAt": "2026-12-24T00:00:00Z",
+  "species": [
+    "A",
+    "B",
+    "C"
+  ],
+  "checks": [
+    {
+      "type": "expression",
+      "formula": "A^2 + B^2 == C^2"
+    },
+    {
+      "type": "expression",
+      "formula": "min(A,B) >= 0"
+    }
+  ]
+}
