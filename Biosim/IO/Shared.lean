@@ -208,6 +208,17 @@ private def tryShaCmd (cmd : String) (args : List String) (path : FilePath) :
 
 /-- Compute a hexadecimal SHA256 digest for a file using common system utilities. -/
 def sha256Hex (path : FilePath) : IO String := do
+  if System.Platform.isWindows then
+    -- Native Windows hashing avoids escaped filenames in GNU checksum output.
+    let child ← IO.Process.output
+      { cmd := "certutil.exe", args := #["-hashfile", path.toString, "SHA256"] }
+    if child.exitCode == 0 then
+      for line in child.stdout.splitOn "\n" do
+        let digest := (line.trim.replace " " "").toLower
+        if digest.length == 64 &&
+            digest.data.all (fun c => "0123456789abcdef".data.contains c) then
+          return digest
+    throw <| IO.userError s!"Windows SHA256 calculation failed for {path}"
   let candidates :=
     [("sha256sum", ["-b"]), ("shasum", ["-a", "256"])]
   let rec loop
