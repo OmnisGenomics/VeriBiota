@@ -16,8 +16,8 @@ with open("first","rb") as frozen:
         old.add(key(json.loads(line)))
 assert len(old)==2000000
 src=src.replace("300032027","700072031").replace("len(seen) < 10000:","len(seen) < 100000:")
-ns={"old":old}
-exec(src.replace("if key in seen:", "if key in seen or key in old:"),ns)
+ns={"old":old,"digest":key}
+exec(src.replace("if key in seen:", "if key in seen or digest(dict(species=names,state=[state[n] for n in names],checks=checks)) in old:"),ns)
 seen=set()
 counts=Counter()
 with open("cases","wb") as output, open("oracle.bin","wb") as truth:
