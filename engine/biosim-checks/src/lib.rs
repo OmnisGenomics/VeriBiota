@@ -1,3 +1,5 @@
+use num_bigint::BigInt;
+use num_traits::{Signed, ToPrimitive};
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -98,7 +100,7 @@ enum CheckSpec {
 
 #[derive(Default, Clone)]
 struct ParsedInvariant {
-    weights: Vec<(usize, f64)>,
+    weights: Vec<(usize, i64)>,
     tolerance: Tolerance,
     strict: bool,
     baseline: f64,
@@ -171,6 +173,26 @@ impl RuntimeChecks for StubChecks {
     }
 }
 
+// Express finite binary64 inputs in exact units of 2^-1074, including subnormals.
+fn units(value: f64) -> BigInt {
+    let bits = value.to_bits();
+    let exponent = ((bits >> 52) & 2047) as usize;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let magnitude = if exponent == 0 {
+        BigInt::from(fraction)
+    } else {
+        BigInt::from(fraction | (1u64 << 52)) << (exponent - 1)
+    };
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
+
+// Reduce to a small significand before converting diagnostics back to floats.
+fn display_drift(d: &BigInt) -> f64 {
+    let shift = d.bits().saturating_sub(53) as usize;
+    let top = (d >> shift).to_f64().unwrap_or(f64::MAX);
+    ((top * 2f64.powi(-52)) * 2f64.powi(shift as i32 - 1022)).min(f64::MAX)
+}
+
 impl StubChecks {
     fn check_snapshot(&self, snap: &Snapshot, outcome: &mut Outcome) -> Result<()> {
         let counts = !self.count_limits.is_empty();
@@ -206,23 +228,24 @@ impl StubChecks {
             }
         }
         for inv in &self.invariants {
-            let curr: f64 = inv.weights.iter().map(|&(i, a)| values[i] * a).sum();
-            let abs = (curr - inv.baseline).abs();
-            if !abs.is_finite() {
-                return Err(anyhow!("nonfinite invariant drift"));
-            }
+            let total: BigInt = inv.weights.iter()
+                .map(|&(i, a)| units(values[i]) * a).sum();
+            let base = units(inv.baseline);
+            let drift = (total - &base).abs();
+            let limit = units(inv.tolerance.value);
+            let exceeds = if inv.tolerance.mode == "relative" {
+                (&drift << 1074usize) > base.abs() * limit
+            } else {
+                drift > limit
+            };
+            outcome.violated |= inv.strict && exceeds;
+
+            let abs = display_drift(&drift);
             let scale = inv.baseline.abs();
             outcome.max_abs_drift = outcome.max_abs_drift.max(abs);
-            // No relative statistic exists at zero. Compare in absolute units, as in Lean.
             if scale > 0.0 {
                 outcome.max_rel_drift = outcome.max_rel_drift.max((abs / scale).min(f64::MAX));
             }
-            let bound = if inv.tolerance.mode == "relative" {
-                scale * inv.tolerance.value
-            } else {
-                inv.tolerance.value
-            };
-            outcome.violated |= inv.strict && abs > bound;
         }
         Ok(())
     }
@@ -321,14 +344,14 @@ struct ResultLine {
 fn weights_from_json(
     v: &serde_json::Value,
     index: &HashMap<String, usize>,
-) -> Result<Vec<(usize, f64)>> {
+) -> Result<Vec<(usize, i64)>> {
     let obj = v
         .as_object()
         .ok_or_else(|| anyhow!("weights must be an object"))?;
     let mut out = Vec::new();
     for (k, val) in obj.iter() {
         let idx = *index.get(k).ok_or_else(|| anyhow!("unmapped weight {}", k))?;
-        let w = val.as_i64().ok_or_else(|| anyhow!("noninteger weight {}", k))? as f64;
+        let w = val.as_i64().ok_or_else(|| anyhow!("noninteger weight {}", k))?;
         out.push((idx, w));
     }
     if out.is_empty() {
