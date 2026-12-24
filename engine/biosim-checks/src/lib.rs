@@ -101,7 +101,9 @@ enum CheckSpec {
 #[derive(Default, Clone)]
 struct ParsedInvariant {
     weights: Vec<(usize, i64)>,
-    tolerance: Tolerance,
+    exact_base: BigInt,
+    exact_bound: BigInt,
+    native: Option<(i128, u128)>,
     strict: bool,
     baseline: f64,
 }
@@ -142,9 +144,21 @@ impl RuntimeChecks for StubChecks {
                         || tolerance.value < 0.0 {
                         return Err(anyhow!("invalid invariant tolerance"));
                     }
+                    // Integral drift units allow flooring the bound exactly.
+                    let exact_base = units(baseline);
+                    let limit = units(tolerance.value);
+                    let exact_bound = if tolerance.mode == "relative" {
+                        (exact_base.abs() * limit) >> 1074usize
+                    } else {
+                        limit
+                    };
+                    let native = fixed(baseline).map(|b| {
+                        let bound = (&exact_bound >> 1010usize).to_u128().unwrap_or(u128::MAX);
+                        (b, bound)
+                    });
                     self.invariants.push(ParsedInvariant {
                         weights: weights_from_json(&weights, &self.species_index)?,
-                        tolerance, strict, baseline,
+                        exact_base, exact_bound, native, strict, baseline,
                     });
                     continue;
                 }
@@ -193,6 +207,48 @@ fn display_drift(d: &BigInt) -> f64 {
     ((top * 2f64.powi(-52)) * 2f64.powi(shift as i32 - 1022)).min(f64::MAX)
 }
 
+// Return x * 2^64 only when it is exactly representable as a signed integer.
+// Reject the outer exponent bin to leave a sign bit. Inputs are finite.
+fn fixed(x: f64) -> Option<i128> {
+    if x == 0.0 { return Some(0); }
+    let bits = x.to_bits();
+    let shift = ((bits >> 52) & 2047) as i32 - 1011;
+    if !(-52..=74).contains(&shift) { return None; }
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let v = if shift < 0 {
+        if mantissa.trailing_zeros() < (-shift) as u32 { return None; }
+        (mantissa >> -shift) as i128
+    } else {
+        (mantissa as i128) << shift
+    };
+    Some(if bits >> 63 == 0 { v } else { -v })
+}
+
+impl ParsedInvariant {
+    fn native_drift(&self, values: &[f64]) -> Option<(bool, f64)> {
+        let (base, bound) = self.native?;
+        let mut total = 0i128;
+        for &(i, weight) in &self.weights {
+            let term = fixed(values[i])?.checked_mul(weight as i128)?;
+            total = total.checked_add(term)?;
+        }
+        let d = total.checked_sub(base)?.unsigned_abs();
+        // Truncate diagnostics to the same leading 53 bits as display_drift.
+        let shift = 75u32.saturating_sub(d.leading_zeros());
+        let top = (d >> shift) as u64;
+        let scale = f64::from_bits(((959 + shift) as u64) << 52);
+        Some((d > bound, top as f64 * scale))
+    }
+
+    #[cold]
+    fn wide_drift(&self, values: &[f64]) -> (bool, f64) {
+        let total: BigInt = self.weights.iter()
+            .map(|&(i, a)| units(values[i]) * a).sum();
+        let drift = (total - &self.exact_base).abs();
+        (drift > self.exact_bound, display_drift(&drift))
+    }
+}
+
 impl StubChecks {
     fn check_snapshot(&self, snap: &Snapshot, outcome: &mut Outcome) -> Result<()> {
         let counts = !self.count_limits.is_empty();
@@ -228,19 +284,9 @@ impl StubChecks {
             }
         }
         for inv in &self.invariants {
-            let total: BigInt = inv.weights.iter()
-                .map(|&(i, a)| units(values[i]) * a).sum();
-            let base = units(inv.baseline);
-            let drift = (total - &base).abs();
-            let limit = units(inv.tolerance.value);
-            let exceeds = if inv.tolerance.mode == "relative" {
-                (&drift << 1074usize) > base.abs() * limit
-            } else {
-                drift > limit
-            };
+            let (exceeds, abs) = inv.native_drift(values)
+                .unwrap_or_else(|| inv.wide_drift(values));
             outcome.violated |= inv.strict && exceeds;
-
-            let abs = display_drift(&drift);
             let scale = inv.baseline.abs();
             outcome.max_abs_drift = outcome.max_abs_drift.max(abs);
             if scale > 0.0 {
