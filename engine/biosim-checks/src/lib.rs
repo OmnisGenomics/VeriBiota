@@ -24,6 +24,7 @@ pub struct Snapshot<'a> {
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct Outcome {
+    pub indeterminate: bool,
     pub t: f64,
     pub any_neg: bool,
     pub violated: bool,
@@ -33,6 +34,7 @@ pub struct Outcome {
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct EvaluationSummary {
+    pub indeterminate: bool,
     pub any_neg: bool,
     pub violated: bool,
     pub max_abs_drift: f64,
@@ -302,7 +304,13 @@ impl StubChecks {
             }
         }
         for plan in &self.expressions {
-            outcome.violated |= !plan.accepts(values)?;
+            match plan.accepts(values)? {
+                Some(ok) => outcome.violated |= !ok,
+                None => {
+                    outcome.indeterminate = true;
+                    outcome.violated = true; // conservative legacy failure flag
+                }
+            }
         }
         for inv in &self.invariants {
             let (exceeds, abs) = inv.native_drift(values)
@@ -377,6 +385,7 @@ impl Evaluator {
             self.inner.check_snapshot(&snap, &mut result)
                 .with_context(|| format!("invalid state on line {}", line_no + 1))?;
             seen = true;
+            summary.indeterminate |= result.indeterminate;
             summary.violated |= result.violated;
             summary.any_neg |= result.any_neg;
             summary.max_abs_drift = summary.max_abs_drift.max(result.max_abs_drift);
@@ -682,6 +691,7 @@ pub extern "C" fn veribiota_checks_eval(
             (*out).max_rel_drift = evaluation.max_rel_drift;
         }
         // Return 2 on checks violation (contract), 0 otherwise
+        if evaluation.indeterminate { return Err(anyhow!("indeterminate")) }
         if evaluation.violated {
             Err(anyhow!("checks-violation"))
         } else {
@@ -692,7 +702,7 @@ pub extern "C" fn veribiota_checks_eval(
         Ok(_) => 0,
         Err(err) => {
             let msg = err.to_string();
-            if msg.contains("checks-violation") {
+            if msg == "indeterminate" { 3 } else if msg.contains("checks-violation") {
                 2
             } else {
                 eprintln!("veribiota_checks_eval error: {err}");
