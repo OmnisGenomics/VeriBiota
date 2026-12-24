@@ -5,9 +5,11 @@ import random, json, sys
 
 groups = "counts conc absolute relative zero signed mixed_first mixed_last cancellation product".split()
 def generate():
-    rng = random.Random(300032026)
+    rng = random.Random(300032027)
     for group in groups:
-        for i in range(10000):
+        seen = set()
+        while len(seen) < 10000:
+            i = len(seen)
             channel = 'counts'
             names = list('ABC')
             rng.shuffle(names)
@@ -54,6 +56,10 @@ def generate():
                 k = rng.randint(5,64)
                 state.update(A=x+1,B=x)
                 linear(dict(A=k,B=-k),rng.choice([k,k+1,k-1]))
+            key = (tuple(names), tuple(state.values()), json.dumps(checks,sort_keys=True))
+            if key in seen:
+                continue
+            seen.add(key)
             yield dict(schema="veribiota.checks.v1",generatedAt="2026-12-24T00:00:00Z",
                 modelHash="sha256:"+"a"*64,toolchain=dict(lean="4.9.0",mathlib="v4.9.0"),
                 canonicalization=dict(scheme="veribiota-canon-v1",newlineTerminated=True),
