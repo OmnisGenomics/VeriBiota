@@ -112,6 +112,8 @@ private def linearEval (spec : IO.Checks.LinearInvariantSpec) (baseline : Float)
 def evaluate (cfg : RuntimeConfig) (check : IO.Checks.Check)
     (snapshots : List Snapshot) : EvalResult :=
   match check.normalize with
+  -- Runtime expressions require biosim-eval. A standalone Lean caller must fail closed.
+  | IO.Checks.Check.expression _ => { violated? := true }
   | IO.Checks.Check.positivityCounts spec =>
       positivityCountsEval spec.species snapshots
   | IO.Checks.Check.positivityConcentration spec =>
