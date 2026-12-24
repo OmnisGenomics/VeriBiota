@@ -99,6 +99,7 @@ structure PositivityConcentration where
   deriving Repr
 
 inductive Check
+  | expression (formula : String)
   | positivityCounts (spec : PositivityCounts)
   | positivityConcentration (spec : PositivityConcentration)
   | linearInvariant (spec : LinearInvariantSpec)
@@ -107,6 +108,7 @@ inductive Check
 namespace Check
 
 def normalize : Check → Check
+  | expression formula => expression formula
   | positivityCounts spec =>
       positivityCounts { species := normalizeStrings spec.species }
   | positivityConcentration spec =>
@@ -122,6 +124,8 @@ private def weightsToJson (weights : List (String × Int)) : Json :=
     (species, Json.num (JsonNumber.fromInt coeff)))
 
 def toJson : Check → Json
+  | expression formula =>
+      Json.mkObj [("type", Json.str "expression"), ("formula", Json.str formula)]
   | positivityCounts spec =>
       Json.mkObj
         [("type", Json.str "positivity_counts")
@@ -156,6 +160,7 @@ structure Bundle where
   generatedAt : String
   canonicalization : Biosim.IO.CanonicalizationInfo :=
     Biosim.IO.defaultCanonicalization
+  species : List String := []
   checks : List Check := []
   signature? : Option Biosim.IO.SignatureInfo := none
   deriving Repr
@@ -176,6 +181,8 @@ def toJson (bundle : Bundle) : Json :=
      , ("checks",
          Json.arr <|
            Array.mk (normalized.checks.map Check.toJson))] ++
+     (if normalized.species.isEmpty then [] else
+        [("species", Json.arr (normalized.species.map Json.str).toArray)]) ++
      match normalized.signature? with
      | none => []
      | some sig => [("signature", sig.toJson)])
@@ -250,6 +257,10 @@ private def parseWeights (json : Json) :
 private def parseCheck (json : Json) : Except String Check := do
   let ty ← expectStringField json "type"
   match ty with
+  | "expression" =>
+      let formula ← expectStringField json "formula"
+      if formula.trim.isEmpty then throw "Empty formula"
+      pure <| Check.expression formula
   | "positivity_counts" =>
       let species ← parseSpecies (← json.getObjVal? "species")
       pure <| Check.positivityCounts { species := species }
@@ -332,6 +343,12 @@ def fromJson? (json : Json) : Except String Bundle := do
         entries.data.mapM parseCheck
     | _ => Except.error "'checks' must be an array"
   let checks ← checks
+  let species ← match json.getObjVal? "species" with
+    | .ok xs => parseSpecies xs
+    | .error _ => pure []
+  if species.isEmpty && checks.any (fun c => match c with
+    | .expression _ => true
+    | _ => false) then throw "Expression checks require species"
   pure
     { schema
       , toolchain :=
@@ -341,6 +358,7 @@ def fromJson? (json : Json) : Except String Bundle := do
       , modelHash
       , generatedAt
       , canonicalization
+      , species
       , checks
       , signature? }
 
