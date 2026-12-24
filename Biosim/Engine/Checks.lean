@@ -62,28 +62,46 @@ private def positivityConcEval (species : List String) (tol : Float)
             { violated? := true, firstViolationIdx? := some idx }
   loop 0 snapshots
 
-private def linearThreshold (tol : IO.Checks.Tolerance)
-    (baseline : Float) (drift : Float) : Bool :=
-  match tol.mode with
-  | IO.Checks.ToleranceMode.absolute => drift ≤ tol.value
-  | IO.Checks.ToleranceMode.relative =>
-      let ref := Float.abs baseline
-      drift ≤ ref * tol.value
+-- Every finite binary64 value is an integer multiple of 2^-1074.
+-- Extract the significand before scaling, so no float intermediate overflows.
+private def units (x : Float) : Int :=
+  let (m, e) := x.abs.frExp
+  let sig := (m.scaleB 53).toUInt64.toNat
+  let shift := e + 1021
+  let n := if shift < 0 then sig >>> (-shift).toNat else sig <<< shift.toNat
+  if x < 0 then -Int.ofNat n else Int.ofNat n
 
-private def weightDot (weights : List (String × Int)) (snap : Snapshot) : Float :=
-  weights.foldl
-    (fun acc (species, coeff) =>
-      acc + Float.ofInt coeff * snap.lookup species) 0.0
+private def exactDrift (spec : IO.Checks.LinearInvariantSpec) (baseline : Float)
+    (snap : Snapshot) : Option (Nat × Bool) := do
+  if !baseline.isFinite || !spec.tolerance.value.isFinite || spec.tolerance.value < 0 then
+    return ← none
+  let mut total : Int := 0
+  for (name, weight) in spec.weights do
+    let (_, v) ← snap.values.find? (fun item => item.1 == name)
+    if !v.isFinite then return ← none
+    total := total + weight * units v
+  let base := units baseline
+  let drift := (total - base).natAbs
+  let limit := (units spec.tolerance.value).natAbs
+  let ok := match spec.tolerance.mode with
+    | .absolute => decide (drift ≤ limit)
+    | .relative => decide ((drift <<< 1074) ≤ base.natAbs * limit)
+  return (drift, ok)
+
+-- Approximate diagnostic only. The verdict never uses this conversion.
+private def displayDrift (d : Nat) : Float :=
+  let shift := d.log2 - 52
+  (Float.ofInt (Int.ofNat (d >>> shift))).scaleB (Int.ofNat shift - 1074)
 
 private def linearEval (spec : IO.Checks.LinearInvariantSpec) (baseline : Float)
     (snapshots : List Snapshot) : EvalResult :=
   let rec loop
       | _, [], maxDrift, first? => { maxDrift, violated? := first?.isSome, firstViolationIdx? := first? }
       | idx, snap :: rest, maxDrift, first? =>
-          let value := weightDot spec.weights snap
-          let drift := Float.abs (value - baseline)
+          let (drift, within) := match exactDrift spec baseline snap with
+            | some (d, ok) => (displayDrift d, ok)
+            | none => (0.0, false)
           let maxDrift := if drift > maxDrift then drift else maxDrift
-          let within := linearThreshold spec.tolerance baseline drift
           let first? :=
             match first? with
             | some n => some n
@@ -99,7 +117,9 @@ def evaluate (cfg : RuntimeConfig) (check : IO.Checks.Check)
   | IO.Checks.Check.positivityConcentration spec =>
       positivityConcEval spec.species spec.tolerance snapshots
   | IO.Checks.Check.linearInvariant spec =>
-      let baseline := cfg.lookup spec.name
+      let baseline := match cfg.linearBaselines.find? (fun p => p.1 == spec.name) with
+        | some (_, overrideValue) => overrideValue
+        | none => spec.baseline
       linearEval spec baseline snapshots
 
 end Checks
