@@ -107,11 +107,10 @@ struct ParsedInvariant {
 #[derive(Default)]
 struct StubChecks {
     model_hash: String,
-    checks: Vec<CheckSpec>,
     invariants: Vec<ParsedInvariant>,
     species_index: HashMap<String, usize>,
-    has_pos_counts: bool,
-    has_pos_conc: bool,
+    count_limits: Vec<(usize, f64)>,
+    conc_limits: Vec<(usize, f64)>,
 }
 
 impl RuntimeChecks for StubChecks {
@@ -119,110 +118,113 @@ impl RuntimeChecks for StubChecks {
         let bundle: ChecksBundle =
             serde_json::from_str(checks_json).context("parse checks bundle JSON")?;
         self.model_hash = bundle.model_hash;
-        self.species_index = bundle
-            .species
-            .iter()
-            .enumerate()
-            .map(|(i, name)| (name.clone(), i))
-            .collect();
-        self.has_pos_counts = bundle
-            .checks
-            .iter()
-            .any(|c| matches!(c, CheckSpec::PosCounts { .. }));
-        self.has_pos_conc = bundle
-            .checks
-            .iter()
-            .any(|c| matches!(c, CheckSpec::PosConc { .. }));
-        self.checks = bundle.checks.clone();
-        // Parse linear invariants
-        self.invariants = bundle
-            .checks
-            .iter()
-            .filter_map(|c| match c {
-                CheckSpec::LinInv {
-                    weights,
-                    tolerance,
-                    strict,
-                    baseline,
-                    ..
-                } => match weights_from_json(weights, &self.species_index) {
-                    Ok(w) => Some(ParsedInvariant {
-                        weights: w,
-                        tolerance: tolerance.clone(),
-                        strict: *strict,
-                        baseline: *baseline,
-                    }),
-                    Err(_) => None,
-                },
-                _ => None,
-            })
-            .collect();
+        // Legacy demo bundles omit the order. Only the fixed SIR layout is implicit.
+        let names = if bundle.species.is_empty() {
+            vec!["S".to_owned(), "I".to_owned(), "R".to_owned()]
+        } else {
+            bundle.species
+        };
+        self.species_index.clear();
+        for (i, name) in names.into_iter().enumerate() {
+            if name.trim().is_empty() || self.species_index.insert(name, i).is_some() {
+                return Err(anyhow!("empty or duplicate species"));
+            }
+        }
+        self.invariants.clear();
+        self.count_limits.clear();
+        self.conc_limits.clear();
+        for check in bundle.checks {
+            let (species, limit, limits) = match check {
+                CheckSpec::LinInv { weights, tolerance, strict, baseline, .. } => {
+                    if !matches!(tolerance.mode.as_str(), "absolute" | "relative")
+                        || tolerance.value < 0.0 {
+                        return Err(anyhow!("invalid invariant tolerance"));
+                    }
+                    self.invariants.push(ParsedInvariant {
+                        weights: weights_from_json(&weights, &self.species_index)?,
+                        tolerance, strict, baseline,
+                    });
+                    continue;
+                }
+                CheckSpec::PosCounts { species } => (species, 0.0, &mut self.count_limits),
+                CheckSpec::PosConc { species, tolerance } =>
+                    (species, tolerance.unwrap_or(0.0), &mut self.conc_limits),
+            };
+            if species.is_empty() || limit < 0.0 {
+                return Err(anyhow!("invalid positivity check"));
+            }
+            for name in species {
+                let idx = self.species_index.get(&name)
+                    .ok_or_else(|| anyhow!("unknown species {}", name))?;
+                limits.push((*idx, limit));
+            }
+        }
         Ok(())
     }
 
     fn evaluate(&self, snap: &Snapshot) -> Outcome {
-        let mut outcome = Outcome::default();
-        outcome.t = snap.t;
-
-        // Choose working values (conc preferred, else counts)
-        let mut values: Vec<f64> = Vec::new();
-        if let Some(conc) = snap.conc {
-            values.extend_from_slice(conc);
-        } else if let Some(counts) = snap.counts {
-            values.extend(counts.iter().map(|&x| x as f64));
-        }
-
-        // Positivity
-        if self.has_pos_counts {
-            if let Some(counts) = snap.counts {
-                if counts.iter().any(|&v| v < 0) {
-                    outcome.any_neg = true;
-                    outcome.violated = true;
-                    return outcome; // early exit on strict positivity violation
-                }
-            }
-        }
-        if self.has_pos_conc {
-            if let Some(conc) = snap.conc {
-                if conc.iter().any(|&v| v < 0.0 || v.is_nan()) {
-                    outcome.any_neg = true;
-                    outcome.violated = true;
-                    return outcome;
-                }
-            }
-        }
-
-        // Linear invariants relative to baseline 0.0 (strict conservation)
-        for inv in &self.invariants {
-            let curr: f64 = inv
-                .weights
-                .iter()
-                .map(|(i, a)| values.get(*i).copied().unwrap_or(0.0) * a)
-                .sum();
-            let base = inv.baseline;
-            let abs = (curr - base).abs();
-            let rel = if base.abs() > 1e-12 {
-                abs / base.abs()
-            } else {
-                0.0
-            };
-            if abs > outcome.max_abs_drift {
-                outcome.max_abs_drift = abs;
-            }
-            if rel > outcome.max_rel_drift {
-                outcome.max_rel_drift = rel;
-            }
-            let exceeds = match inv.tolerance.mode.as_str() {
-                "absolute" => abs > inv.tolerance.value,
-                "relative" => rel > inv.tolerance.value,
-                _ => false,
-            };
-            if inv.strict && exceeds {
-                outcome.violated = true;
-                // keep computing to retain max_* stats; do not early return here
-            }
+        let mut outcome = Outcome { t: snap.t, ..Outcome::default() };
+        if self.check_snapshot(snap, &mut outcome).is_err() {
+            outcome.violated = true;
         }
         outcome
+    }
+}
+
+impl StubChecks {
+    fn check_snapshot(&self, snap: &Snapshot, outcome: &mut Outcome) -> Result<()> {
+        let counts = !self.count_limits.is_empty();
+        let conc = !self.conc_limits.is_empty();
+        // Bundles covering both representations accept either. Check every supplied channel.
+        if (snap.counts.is_none() && snap.conc.is_none())
+            || (counts && !conc && snap.counts.is_none())
+            || (conc && !counts && snap.conc.is_none())
+            || (!counts && !conc && self.invariants.is_empty()) {
+            return Err(anyhow!("missing required state or checks"));
+        }
+        if let Some(values) = snap.counts {
+            if values.iter().any(|v| v.unsigned_abs() > (1u64 << 53)) {
+                return Err(anyhow!("count outside exact evaluation range"));
+            }
+            let converted: Vec<_> = values.iter().map(|&v| v as f64).collect();
+            self.check_values(&converted, &self.count_limits, outcome)?;
+        }
+        if let Some(values) = snap.conc {
+            self.check_values(values, &self.conc_limits, outcome)?;
+        }
+        Ok(())
+    }
+
+    fn check_values(&self, values: &[f64], limits: &[(usize, f64)], outcome: &mut Outcome) -> Result<()> {
+        if values.len() != self.species_index.len() || values.iter().any(|v| !v.is_finite()) {
+            return Err(anyhow!("invalid state width or nonfinite state"));
+        }
+        for &(i, limit) in limits {
+            if values[i] < -limit {
+                outcome.any_neg = true;
+                outcome.violated = true;
+            }
+        }
+        for inv in &self.invariants {
+            let curr: f64 = inv.weights.iter().map(|&(i, a)| values[i] * a).sum();
+            let abs = (curr - inv.baseline).abs();
+            if !abs.is_finite() {
+                return Err(anyhow!("nonfinite invariant drift"));
+            }
+            let scale = inv.baseline.abs();
+            outcome.max_abs_drift = outcome.max_abs_drift.max(abs);
+            // No relative statistic exists at zero. Compare in absolute units, as in Lean.
+            if scale > 0.0 {
+                outcome.max_rel_drift = outcome.max_rel_drift.max((abs / scale).min(f64::MAX));
+            }
+            let bound = if inv.tolerance.mode == "relative" {
+                scale * inv.tolerance.value
+            } else {
+                inv.tolerance.value
+            };
+            outcome.violated |= inv.strict && abs > bound;
+        }
+        Ok(())
     }
 }
 
@@ -257,6 +259,7 @@ impl Evaluator {
     }
 
     pub fn evaluate_jsonl<R: BufRead>(&self, reader: R) -> Result<EvaluationSummary> {
+        let mut seen = false;
         let mut summary = EvaluationSummary::default();
 
         for (line_no, line) in reader.lines().enumerate() {
@@ -275,53 +278,23 @@ impl Evaluator {
                 ));
             }
 
-            let values = if let Some(conc) = rec.conc {
-                conc
-            } else if let Some(counts) = rec.counts {
-                to_vec_f64(&counts)?
-            } else {
-                Vec::new()
+            let snap = Snapshot {
+                t: 0.0,
+                counts: rec.counts.as_deref(),
+                conc: rec.conc.as_deref(),
             };
-
-            if self.inner.has_pos_counts || self.inner.has_pos_conc {
-                if values.iter().any(|&v| v < 0.0 || v.is_nan()) {
-                    summary.any_neg = true;
-                    summary.violated = true;
-                }
-            }
-
-            if !self.inner.invariants.is_empty() {
-                for inv in &self.inner.invariants {
-                    let curr: f64 = inv
-                        .weights
-                        .iter()
-                        .map(|(i, a)| values.get(*i).copied().unwrap_or(0.0) * a)
-                        .sum();
-                    let base = inv.baseline;
-                    let abs = (curr - base).abs();
-                    let rel = if base.abs() > 1e-12 {
-                        abs / base.abs()
-                    } else {
-                        0.0
-                    };
-                    if abs > summary.max_abs_drift {
-                        summary.max_abs_drift = abs;
-                    }
-                    if rel > summary.max_rel_drift {
-                        summary.max_rel_drift = rel;
-                    }
-                    let exceeds = match inv.tolerance.mode.as_str() {
-                        "absolute" => abs > inv.tolerance.value,
-                        "relative" => rel > inv.tolerance.value,
-                        _ => false,
-                    };
-                    if inv.strict && exceeds {
-                        summary.violated = true;
-                    }
-                }
-            }
+            let mut result = Outcome::default();
+            self.inner.check_snapshot(&snap, &mut result)
+                .with_context(|| format!("invalid state on line {}", line_no + 1))?;
+            seen = true;
+            summary.violated |= result.violated;
+            summary.any_neg |= result.any_neg;
+            summary.max_abs_drift = summary.max_abs_drift.max(result.max_abs_drift);
+            summary.max_rel_drift = summary.max_rel_drift.max(result.max_rel_drift);
         }
-
+        if !seen {
+            return Err(anyhow!("no samples"));
+        }
         Ok(summary)
     }
 }
@@ -338,28 +311,11 @@ struct ChecksBundle {
 #[derive(Deserialize)]
 struct ResultLine {
     #[serde(default)]
-    counts: Option<serde_json::Value>,
+    counts: Option<Vec<i64>>,
     #[serde(default)]
     conc: Option<Vec<f64>>,
     #[serde(rename = "modelHash")]
     model_hash: String,
-}
-
-fn to_vec_f64(val: &serde_json::Value) -> Result<Vec<f64>> {
-    let arr = val
-        .as_array()
-        .ok_or_else(|| anyhow!("counts must be an array"))?;
-    let mut out = Vec::with_capacity(arr.len());
-    for v in arr {
-        if let Some(i) = v.as_i64() {
-            out.push(i as f64);
-        } else if let Some(f) = v.as_f64() {
-            out.push(f);
-        } else {
-            return Err(anyhow!("counts must contain numeric elements"));
-        }
-    }
-    Ok(out)
 }
 
 fn weights_from_json(
@@ -371,27 +327,12 @@ fn weights_from_json(
         .ok_or_else(|| anyhow!("weights must be an object"))?;
     let mut out = Vec::new();
     for (k, val) in obj.iter() {
-        let idx = if !index.is_empty() {
-            match index.get(k) {
-                Some(i) => *i,
-                None => continue,
-            }
-        } else {
-            match k.as_str() {
-                "S" => 0,
-                "I" => 1,
-                "R" => 2,
-                _ => continue,
-            }
-        };
-        let w = if let Some(n) = val.as_i64() {
-            n as f64
-        } else if let Some(f) = val.as_f64() {
-            f
-        } else {
-            return Err(anyhow!("weight for '{}' must be numeric", k));
-        };
+        let idx = *index.get(k).ok_or_else(|| anyhow!("unmapped weight {}", k))?;
+        let w = val.as_i64().ok_or_else(|| anyhow!("noninteger weight {}", k))? as f64;
         out.push((idx, w));
+    }
+    if out.is_empty() {
+        return Err(anyhow!("empty invariant weights"));
     }
     Ok(out)
 }
