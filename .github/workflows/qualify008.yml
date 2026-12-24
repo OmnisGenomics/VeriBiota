@@ -45,8 +45,8 @@ jobs:
            metric rust cargo build --release --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval)
           metric both lake -f runtime.lean build veribiota-import veribiota-runtime
           metric bothWarm lake -f runtime.lean build veribiota-import veribiota-runtime
-          mkdir -p target/release .lake/build/bin
-          cp ../rust-only/target/release/biosim-eval target/release/
+          mkdir -p target/debug .lake/build/bin
+          cp ../rust-only/target/release/biosim-eval target/debug/
           ln -s "$PWD/.lake/tools/bin/veribiota-runtime" .lake/build/bin/veribiota
           python3 tests/audit001/run.py both | tee runtime.log
           grep -Fx 'TOTAL cli input reject 14' runtime.log
