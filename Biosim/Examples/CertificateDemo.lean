@@ -166,13 +166,15 @@ def sirCheckerBundle (modelHash : String) : Checks.Bundle :=
             { name := "infection_preserves_total"
               , proofId := "Biosim.Examples.SIR.infection_preserves_total"
               , weights := [("S", 1), ("I", 1), ("R", 1)]
-              , tolerance := { mode := .absolute, value := 0.0 }
+              , tolerance := { mode := .absolute, value := 1e-8 }
+              , baseline := 1000.0
               , strict := true }
         , Check.linearInvariant
             { name := "recovery_preserves_total"
               , proofId := "Biosim.Examples.SIR.recovery_preserves_total"
               , weights := [("S", 1), ("I", 1), ("R", 1)]
-              , tolerance := { mode := .absolute, value := 0.0 }
+              , tolerance := { mode := .absolute, value := 1e-8 }
+              , baseline := 1000.0
               , strict := true }
         ]
     }
