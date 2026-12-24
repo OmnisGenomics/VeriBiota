@@ -14,7 +14,7 @@ fn evaluator(total: f64) -> Evaluator {
 // Preloaded evaluator, no filesystem or parsing inside the measured region.
 #[inline(never)]
 fn run(n: usize, every: usize, evaluator: &Evaluator) -> (f64, [f64;3]) {
-    let mut x = vec![[999.0,1.0,0.0];n];
+    let mut x: Vec<[f64;3]> = vec![[999.0,1.0,0.0];n];
     for (i,s) in x.iter_mut().enumerate() {
         let d = (i%16) as f64;
         s[0] -= d;
