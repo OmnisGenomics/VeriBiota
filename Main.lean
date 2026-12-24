@@ -224,7 +224,7 @@ def verifyResults (checksPath resultsPath : FilePath) : IO UInt32 := do
           IO.eprintln s!"checks digest mismatch on line {lineNo}: expected {digestTag}, found {value}"
           return (3 : UInt32) -- signature-mismatch (treat digest mismatch as sig error)
     | none => pure ()
-  -- Try Rust runtime evaluator for invariants/positivity if available
+  -- A successful process can still report a failed scientific check.
   let debugEval := FilePath.mk "target/debug/biosim-eval"
   let releaseEval := FilePath.mk "target/release/biosim-eval"
   let debugExists ← debugEval.pathExists
@@ -242,6 +242,14 @@ def verifyResults (checksPath resultsPath : FilePath) : IO UInt32 := do
       IO.eprintln "biosim-eval failed; unable to verify results."
       IO.eprintln child.stderr
       return (1 : UInt32)
+    match Json.parse child.stdout >>= fun j => j.getObjVal? "violated" with
+    | .ok (.bool false) => pure ()
+    | .ok (.bool true) =>
+        IO.eprintln s!"results violate declared checks: {child.stdout.trim}"
+        return (1 : UInt32)
+    | _ =>
+        IO.eprintln "Invalid biosim-eval verdict"
+        return (1 : UInt32)
   else
     IO.eprintln "biosim-eval not found (expected under target/{debug,release})."
     IO.eprintln "Build it with cargo (engine/biosim-checks) before verifying results."
