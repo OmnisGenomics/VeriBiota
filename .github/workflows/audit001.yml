@@ -1,0 +1,33 @@
+name: VERIBIOTA-001 baseline
+on:
+  push:
+    branches: [audit/veribiota-001-baseline]
+    paths: ['tests/audit001/**']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: [self-hosted, Linux, X64, monarchic-local, nixos]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm unchanged implementation
+        run: git diff --exit-code 6f815627d6f9ce442f0a50bdb3d6d0cce1abc25f HEAD -- . ':!tests/audit001' ':!.github/workflows/audit001.yml'
+      - name: Rust baseline
+        run: |
+          nix develop --command bash -ec '
+            cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
+            python3 tests/audit001/run.py rust
+          '
+      - name: Combined baseline
+        run: |
+          nix develop --command bash -ec '
+            elan toolchain install "$(cat lean-toolchain)"
+            lake update
+            lake exe cache get || true
+            lake build veribiota
+            python3 tests/audit001/run.py both
+          '
