@@ -12,9 +12,18 @@ struct Q(BigInt, BigInt);
 
 impl Q {
     fn binary(x: f64) -> Self {
-        let n = super::units(x);
-        let shift = n.trailing_zeros().unwrap_or(1074).min(1074) as usize;
-        Self(n >> shift, BigInt::from(1) << (1074 - shift))
+        // Strip powers of two before allocating, including for subnormals.
+        debug_assert!(x.is_finite());
+        let bits = x.to_bits();
+        let exponent = ((bits >> 52) & 2047) as i32;
+        let mut m = bits & ((1u64 << 52)-1);
+        if exponent != 0 { m |= 1u64 << 52; }
+        if m == 0 { return Self(BigInt::zero(),BigInt::from(1)) }
+        let zeros = m.trailing_zeros();
+        let shift = exponent.max(1) - 1075 + zeros as i32;
+        let n = BigInt::from(m >> zeros);
+        let signed = if bits >> 63 == 0 { n } else { -n };
+        Self(signed << shift.max(0) as usize, BigInt::from(1) << (-shift).max(0) as usize)
     }
 
     fn cmp(&self, b: &Self) -> Ordering {
@@ -142,6 +151,11 @@ impl Node {
             Self::Neg(a) => Self::Neg(Box::new(a.fold())),
             Self::Abs(a) => Self::Abs(Box::new(a.fold())),
             Self::Power(a,p) => Self::Power(Box::new(a.fold()),p),
+            Self::Call(Function::Sqrt,a) => match *a {
+                // Evaluate the operand even when it contains a domain error.
+                Self::Power(inner,2) => Self::Abs(Box::new(inner.fold())),
+                other => Self::Call(Function::Sqrt,Box::new(other.fold())),
+            },
             Self::Call(f,a) => Self::Call(f,Box::new(a.fold())),
             x => return x,
         };
@@ -323,4 +337,17 @@ fn precision_and_sharing() {
     let q = Plan::parse("(X+1)*(X+1) == 4",&names).unwrap();
     assert_eq!(q.4,1);
     assert_eq!(q.accepts(&[1.]).unwrap(),Some(true));
+}
+
+#[test]
+fn square_root_rewrite_and_binary_conversion() {
+    let names = HashMap::from([("X".into(),0)]);
+    let p = Plan::parse("sqrt(X^2) == abs(X)", &names).unwrap();
+    assert!(!p.3);
+    for x in [-3.,-0.,f64::MIN_POSITIVE,f64::from_bits(1),f64::MAX,-0.1] {
+        assert_eq!(p.accepts(&[x]).unwrap(),Some(true));
+        let Q(n,d) = Q::binary(x);
+        assert_eq!(n << 1074usize, super::units(x)*d);
+    }
+    assert!(Plan::parse("sqrt((1/X)^2) > 0",&names).unwrap().accepts(&[0.]).is_err());
 }
