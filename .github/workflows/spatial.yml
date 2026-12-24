@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --locked
       - run: cargo build --release --locked --lib
+      - run: python ../../tests/audit016/parity.py
       - run: rustfmt --edition 2021 src/spatial.rs
       - uses: actions/upload-artifact@v4
         with:
