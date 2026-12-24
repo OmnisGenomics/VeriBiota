@@ -1,4 +1,4 @@
-name: Boundaries 011
+name: Optimized Boundaries 011
 on:
   push:
     paths: ['.github/workflows/boundaries011.yml']
