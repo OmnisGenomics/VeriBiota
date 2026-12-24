@@ -1,0 +1,32 @@
+name: Blocked 006
+on:
+  push:
+    paths: ['tests/audit006/blocked.rs', '.github/workflows/blocked006.yml']
+    branches: [perf/veribiota-006]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check pinned implementation
+        run: git diff --exit-code 79ec8705c79115623aee4ea0f3b75cec04a277e9 HEAD -- Biosim tests/audit003 tests/audit005
+      - name: Timed release
+        run: |
+          cp tests/audit006/blocked.rs engine/biosim-checks/src/bin/blocked.rs
+          cargo run --release --locked --manifest-path engine/biosim-checks/Cargo.toml --bin blocked
