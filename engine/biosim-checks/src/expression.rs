@@ -97,6 +97,7 @@ impl Node {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Test { Eq, Ne, Lt, Le, Gt, Ge }
 pub(super) struct Plan(Node, Test, Node, bool, usize);
 
@@ -277,7 +278,14 @@ impl Parser<'_> {
 }
 
 impl Plan {
-    pub(super) fn parse(source: &str, names: &HashMap<String,usize>) -> Result<Self> {
+    #[cfg(test)]
+    fn parse(source: &str, names: &HashMap<String,usize>) -> Result<Self> {
+        let mut plans = vec![Self::raw(source,names)?];
+        compile(&mut plans);
+        Ok(plans.pop().unwrap())
+    }
+
+    pub(super) fn raw(source: &str, names: &HashMap<String,usize>) -> Result<Self> {
         ensure!(source.len() <= 4096 && source.is_ascii(), "expected up to 4096 ASCII bytes");
         let mut p = Parser { rest: source, names, budget: 128 };
         let left = p.expr(0,0)?;
@@ -293,35 +301,152 @@ impl Plan {
         let (left,right) = (left.fold(),right.fold());
         let mixed = !(left.rational() && right.rational());
         let (left,right) = if mixed { (left.group(),right.group()) } else { (left,right) };
-        let mut slots = HashMap::new();
-        left.visit(&mut slots);
-        right.visit(&mut slots);
-        slots.retain(|_,n| *n > 1);
-        for (idx,slot) in slots.values_mut().enumerate() { *slot = idx; }
-        if slots.is_empty() { return Ok(Self(left,test,right,mixed,0)) }
-        Ok(Self(left.share(&slots),test,right.share(&slots),mixed,slots.len()))
+        Ok(Self(left,test,right,mixed,0))
     }
 
+    #[cfg(test)]
     fn bounded<const P: usize>(&self, state: &[f64]) -> Result<Option<bool>> {
-        let mut cache = vec![None::<interval::I<P>>; self.4];
-        Ok(match (self.0.interval(state,&mut cache)?, self.2.interval(state,&mut cache)?) {
+        self.at(state,&mut Vec::<Option<interval::I<P>>>::new())
+    }
+
+    fn at<const P: usize>(&self, state: &[f64], cache: &mut Vec<Option<interval::I<P>>>) -> Result<Option<bool>> {
+        cache.resize(self.4,None);
+        Ok(match (self.0.interval(state,cache)?, self.2.interval(state,cache)?) {
             (Some(a),Some(b)) => a.compare(&self.1,&b),
             _ => None,
         })
     }
 
-    pub(super) fn accepts(&self, state: &[f64]) -> Result<Option<bool>> {
+    #[cfg(test)]
+    fn accepts(&self,state: &[f64]) -> Result<Option<bool>> {
+        self.run(state,&mut Scratch::default())
+    }
+
+    fn run(&self, state: &[f64], c: &mut Scratch) -> Result<Option<bool>> {
         if !self.3 {
-            let mut cache = vec![None; self.4];
-            let a = self.0.cached(state,&mut cache)?;
-            let b = self.2.cached(state,&mut cache)?;
+            c.exact.resize(self.4,None);
+            let a = self.0.cached(state,&mut c.exact)?;
+            let b = self.2.cached(state,&mut c.exact)?;
             return Ok(Some(self.1.matches(a.cmp(&b))))
         }
-        for run in [Self::bounded::<128>,Self::bounded::<256>,Self::bounded::<512>,Self::bounded::<1024>] {
-            if let Some(ok) = run(self,state)? { return Ok(Some(ok)) }
-        }
-        Ok(None)
+        if let Some(x) = self.at(state,&mut c.low)? { return Ok(Some(x)) }
+        if let Some(x) = self.at(state,&mut c.medium)? { return Ok(Some(x)) }
+        if let Some(x) = self.at(state,&mut c.high)? { return Ok(Some(x)) }
+        self.at(state,&mut c.max)
     }
+}
+
+#[derive(Default)]
+pub(super) struct Scratch {
+    exact: Vec<Option<Q>>,
+    low: Vec<Option<interval::I<128>>>,
+    medium: Vec<Option<interval::I<256>>>,
+    high: Vec<Option<interval::I<512>>>,
+    max: Vec<Option<interval::I<1024>>>,
+}
+
+// Only merge ordered exact bounds on identical terms. Interval comparisons
+// must retain individual indeterminate outcomes even if another bound fails.
+pub(super) fn compile(plans: &mut Vec<Plan>) {
+    let mut limits: HashMap<(Node,Test),usize> = HashMap::new();
+    let mut slots = HashMap::new();
+    let mut compact: Vec<Plan> = Vec::with_capacity(plans.len());
+    for p in plans.drain(..) {
+        if !p.3 && matches!(p.1,Test::Lt|Test::Le|Test::Gt|Test::Ge) {
+            if let Node::Constant(q) = &p.2 {
+                let i = *limits.entry((p.0.clone(),p.1)).or_insert(compact.len());
+                if i < compact.len() {
+                    if let Node::Constant(old) = &mut compact[i].2 {
+                        let tighter = match p.1 {
+                            Test::Lt | Test::Le => q.cmp(old).is_lt(),
+                            _ => q.cmp(old).is_gt(),
+                        };
+                        if tighter { *old = q.clone() }
+                    }
+                    continue;
+                }
+            }
+        }
+        p.0.visit(&mut slots);
+        p.2.visit(&mut slots);
+        compact.push(p);
+    }
+    slots.retain(|_,n| *n>1);
+    for (i,n) in slots.values_mut().enumerate() { *n=i }
+    if !slots.is_empty() {
+        for p in &mut compact {
+            p.0 = std::mem::replace(&mut p.0,Node::Input(0)).share(&slots);
+            p.2 = std::mem::replace(&mut p.2,Node::Input(0)).share(&slots);
+            p.4 = slots.len();
+        }
+    }
+    *plans = compact;
+}
+
+pub(super) fn evaluate(plans: &[Plan], values: &[f64], out: &mut super::Outcome) -> Result<()> {
+    let mut scratch = Scratch::default();
+    for plan in plans {
+        match plan.run(values,&mut scratch)? {
+            Some(ok) => out.violated |= !ok,
+            None => { out.violated=true; out.indeterminate=true; }
+        }
+    }
+    Ok(())
+}
+
+// Collect contiguous input <= input comparisons for vector evaluation.
+#[derive(Default)]
+pub(super) struct Runs(Vec<(usize,usize,usize)>);
+impl Runs {
+    pub(super) fn extract(&mut self, plans: &mut Vec<Plan>) {
+        self.0.clear();
+        plans.retain(|p| {
+            if let (Node::Input(a),Test::Le,Node::Input(b)) = (&p.0,p.1,&p.2) {
+                if let Some((x,y,n)) = self.0.last_mut() {
+                    if *x+*n==*a && *y+*n==*b { *n+=1; return false }
+                }
+                self.0.push((*a,*b,1));
+                return false
+            }
+            true
+        });
+    }
+    pub(super) fn empty(&self) -> bool { self.0.is_empty() }
+    pub(super) fn passes(&self, v:&[f64]) -> bool {
+        self.0.iter().all(|&(x,y,n)| le(&v[x..x+n],&v[y..y+n]))
+    }
+}
+
+// Signed integer keys preserve finite binary64 ordering even with host
+// denormal flushing enabled. Map both zero encodings to the same key.
+fn key(x:f64) -> i64 {
+    let b=x.to_bits() as i64;
+    if b<0 { i64::MIN-b } else { b }
+}
+
+fn le(a:&[f64],b:&[f64]) -> bool {
+    #[cfg(target_arch="x86_64")]
+    if a.len()>=4 && std::is_x86_feature_detected!("avx2") {
+        return unsafe { vector_le(a,b) }
+    }
+    a.iter().zip(b).all(|(&x,&y)| key(x)<=key(y))
+}
+
+#[cfg(target_arch="x86_64")]
+#[target_feature(enable="avx2")]
+unsafe fn vector_le(a:&[f64],b:&[f64]) -> bool {
+    use std::arch::x86_64::*;
+    let mut i=0;
+    while i+4<=a.len() && i+4<=b.len() {
+        let keys = |v:&[f64]| {
+            let x = _mm256_loadu_si256(v.as_ptr().add(i).cast());
+            let neg = _mm256_cmpgt_epi64(_mm256_setzero_si256(),x);
+            _mm256_blendv_epi8(x,_mm256_sub_epi64(_mm256_set1_epi64x(i64::MIN),x),neg)
+        };
+        if _mm256_movemask_epi8(_mm256_cmpgt_epi64(keys(a),keys(b)))!=0 {return false}
+        i+=4;
+    }
+    a[i..].iter().zip(&b[i..]).all(|(&x,&y)| key(x)<=key(y))
 }
 
 #[test]
