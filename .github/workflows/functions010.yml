@@ -70,7 +70,7 @@ jobs:
         run: |
           time target/release/functions < thresholds
           python tests/audit010/reference.py score
-          sha256sum thresholds > inputs.sha
+          python -c "import hashlib,pathlib; p=pathlib.Path; p('inputs.sha').write_bytes(hashlib.sha256(p('thresholds').read_bytes()).digest())"
       - uses: actions/upload-artifact@v4
         with:
           name: outputs-${{ matrix.os }}
