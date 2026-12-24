@@ -1,0 +1,41 @@
+name: VERIBIOTA-003 differential
+on:
+  push:
+    branches: [audit/veribiota-003]
+    paths: ['tests/audit003/**', '.github/workflows/audit003.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pin and build independent drivers
+        run: |
+          git diff --exit-code 18df86e9ef7cf035da393b6b066d8a248836b243 HEAD -- . ':!tests/audit003' ':!.github/workflows/audit003.yml'
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install "$(cat lean-toolchain)"
+          export LEAN_PATH="$PWD"
+          for m in Biosim/IO/Shared Biosim/IO/Checks Biosim/Engine/Checks tests/audit003/Batch; do
+            lean -o "$m.olean" "$m.lean"
+          done
+          cp tests/audit003/batch.rs engine/biosim-checks/src/bin/batch.rs
+          cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin batch
+      - name: Rebuild cases and replay both engines
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH" LEAN_PATH="$PWD"
+          for f in cases replay; do
+            python3 tests/audit003/reference.py generate > "$f"
+            lean --run tests/audit003/Batch.lean < "$f" > "$f.lean"
+            target/debug/batch < "$f" > "$f.rust"
+          done
+          for suffix in '' .lean .rust; do cmp "cases$suffix" "replay$suffix"; done
+          sha256sum cases cases.lean cases.rust
+          mv cases.lean lean.out
+          mv cases.rust rust.out
+          python3 tests/audit003/reference.py score
