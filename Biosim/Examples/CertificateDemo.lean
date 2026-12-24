@@ -117,7 +117,7 @@ def theoremEntries : List TheoremRecord :=
 def parameterJson (β γ : String) : Json :=
   Json.mkObj [("beta", Json.str β), ("gamma", Json.str γ)]
 
-def sirCertificate (βLabel γLabel modelHash : String) : Certificate :=
+private def sirCertificate (βLabel γLabel modelHash : String) : Certificate :=
   { modelId? := some "sir-demo"
     , modelHash := modelHash
     , semantics := ["CTMC", "ODE"]
@@ -157,7 +157,7 @@ def checksPath : FilePath := ArtifactPaths.default.checks
 
 -- Three six-decimal JSON values contribute up to 1.5e-6 rounding error in their sum.
 -- Use 2e-6 for this demo only, including binary floating-point roundoff.
-def sirCheckerBundle (modelHash : String) : Checks.Bundle :=
+private def sirCheckerBundle (modelHash : String) : Checks.Bundle :=
   { modelHash := modelHash
     , toolchain := toolchainSnapshot
     , generatedAt := "2026-01-01T00:00:00Z"
@@ -189,10 +189,9 @@ structure EmitResult where
   deriving Repr
 
 def saveArtifacts (paths : ArtifactPaths)
-    (plan : SigningPlan := {}) (pretty := true)
-    (modelSpec : IO.Model.Spec := Biosim.Examples.Model.SIR.spec) :
+    (plan : SigningPlan := {}) (pretty := true) :
     IO EmitResult := do
-  let modelDoc ← Model.save paths.model modelSpec pretty
+  let modelDoc ← Model.save paths.model Biosim.Examples.Model.SIR.spec pretty
   let baseCert :=
     { (sirCertificate "0.2" "0.1" modelDoc.hash)
         with signature? := none }
