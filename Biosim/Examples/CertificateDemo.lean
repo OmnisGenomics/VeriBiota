@@ -155,6 +155,8 @@ def modelPath : FilePath := ArtifactPaths.default.model
 def certificatePath : FilePath := ArtifactPaths.default.certificate
 def checksPath : FilePath := ArtifactPaths.default.checks
 
+-- Three six-decimal JSON values contribute up to 1.5e-6 rounding error in their sum.
+-- Use 2e-6 for this demo only, including binary floating-point roundoff.
 def sirCheckerBundle (modelHash : String) : Checks.Bundle :=
   { modelHash := modelHash
     , toolchain := toolchainSnapshot
@@ -166,14 +168,14 @@ def sirCheckerBundle (modelHash : String) : Checks.Bundle :=
             { name := "infection_preserves_total"
               , proofId := "Biosim.Examples.SIR.infection_preserves_total"
               , weights := [("S", 1), ("I", 1), ("R", 1)]
-              , tolerance := { mode := .absolute, value := 1e-8 }
+              , tolerance := { mode := .absolute, value := 2e-6 }
               , baseline := 1000.0
               , strict := true }
         , Check.linearInvariant
             { name := "recovery_preserves_total"
               , proofId := "Biosim.Examples.SIR.recovery_preserves_total"
               , weights := [("S", 1), ("I", 1), ("R", 1)]
-              , tolerance := { mode := .absolute, value := 1e-8 }
+              , tolerance := { mode := .absolute, value := 2e-6 }
               , baseline := 1000.0
               , strict := true }
         ]
