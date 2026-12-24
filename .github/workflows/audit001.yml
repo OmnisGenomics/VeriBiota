@@ -1,8 +1,8 @@
-name: VERIBIOTA-001 baseline
+name: VERIBIOTA-002 results
 on:
   push:
-    branches: [audit/veribiota-001-baseline]
-    paths: ['tests/audit001/**', '.github/workflows/audit001.yml']
+    branches: [fix/veribiota-002-results]
+    paths: ['engine/**', '**.lean', 'tests/audit001/**', '.github/workflows/audit001.yml']
 permissions:
   contents: read
 jobs:
@@ -14,11 +14,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Confirm unchanged implementation
-        run: git diff --exit-code 6f815627d6f9ce442f0a50bdb3d6d0cce1abc25f HEAD -- . ':!tests/audit001' ':!.github/workflows/audit001.yml'
+      - name: Confirm frozen fixtures
+        run: git diff --exit-code b2fdd501e543f37c58b4ef2a0ef325fb08f22a56 HEAD -- tests/audit001
       - name: Rust baseline
         run: |
           cargo build --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target --bin biosim-eval
+          cargo test --locked --manifest-path engine/biosim-checks/Cargo.toml --target-dir target
           python3 tests/audit001/run.py rust
       - name: Build pinned Lean verifier
         run: |
@@ -28,4 +29,12 @@ jobs:
           lake exe cache get
           lake build veribiota
       - name: Combined baseline
-        run: python3 tests/audit001/run.py both
+        run: |
+          python3 tests/audit001/run.py both | tee audit.log
+          grep -Fx 'TOTAL rust numeric flag 14' audit.log
+          grep -Fx 'TOTAL rust valid clean 10' audit.log
+          grep -Fx 'TOTAL cli input reject 14' audit.log
+          grep -Fx 'TOTAL cli numeric reject 14' audit.log
+          grep -Fx 'TOTAL cli valid accept 10' audit.log
+      - name: Exercise simulation
+        run: .lake/build/bin/veribiota simulate --steps 100
