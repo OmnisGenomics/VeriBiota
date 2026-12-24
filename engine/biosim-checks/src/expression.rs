@@ -1,5 +1,6 @@
 //! Bounded, data-only predicate language. Parse names and constants once.
 mod interval;
+mod filter;
 use anyhow::{anyhow, ensure, Result};
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
@@ -385,7 +386,16 @@ pub(super) fn compile(plans: &mut Vec<Plan>) {
 
 pub(super) fn evaluate(plans: &[Plan], values: &[f64], out: &mut super::Outcome) -> Result<()> {
     let mut scratch = Scratch::default();
+    if plans.is_empty() {return Ok(())}
+    let fast=filter::enabled();
+    let mut bounds=Vec::new();
     for plan in plans {
+        if fast {
+            if let Some(ok)=plan.filter(values,&mut bounds) {
+                out.violated |= !ok;
+                continue
+            }
+        }
         match plan.run(values,&mut scratch)? {
             Some(ok) => out.violated |= !ok,
             None => { out.violated=true; out.indeterminate=true; }
@@ -396,11 +406,13 @@ pub(super) fn evaluate(plans: &[Plan], values: &[f64], out: &mut super::Outcome)
 
 // Collect contiguous input <= input comparisons for vector evaluation.
 #[derive(Default)]
-pub(super) struct Runs(Vec<(usize,usize,usize)>);
+pub(super) struct Runs(Vec<(usize,usize,usize)>,Vec<filter::Squares>);
 impl Runs {
     pub(super) fn extract(&mut self, plans: &mut Vec<Plan>) {
         self.0.clear();
+        self.1.clear();
         plans.retain(|p| {
+            if filter::Squares::collect(&mut self.1,p) {return false}
             if let (Node::Input(a),Test::Le,Node::Input(b)) = (&p.0,p.1,&p.2) {
                 if let Some((x,y,n)) = self.0.last_mut() {
                     if *x+*n==*a && *y+*n==*b { *n+=1; return false }
@@ -411,8 +423,12 @@ impl Runs {
             true
         });
     }
-    pub(super) fn empty(&self) -> bool { self.0.is_empty() }
+    pub(super) fn empty(&self) -> bool { self.0.is_empty() && self.1.is_empty() }
     pub(super) fn passes(&self, v:&[f64]) -> bool {
+        if !self.1.is_empty() {
+            let fast=filter::enabled();
+            if !self.1.iter().all(|r| r.passes(v,fast)) {return false}
+        }
         self.0.iter().all(|&(x,y,n)| le(&v[x..x+n],&v[y..y+n]))
     }
 }
