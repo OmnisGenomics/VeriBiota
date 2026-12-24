@@ -1,0 +1,307 @@
+//! Numerical spatial replay. The exact predicate API remains separate.
+use anyhow::{ensure, bail, Result};
+use serde::Deserialize;
+use std::collections::BTreeMap as Map;
+use std::{panic::catch_unwind, slice};
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Values { Scalar(f64), Field(Vec<f64>) }
+impl Values {
+ fn get(&self,i:usize,n:usize)->Result<f64>{
+  let v=match self {Self::Scalar(v)=>*v, Self::Field(a)=>{ensure!(a.len()==n,"field size");a[i]}};
+  ensure!(v.is_finite(),"finite input");Ok(v)
+ }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+ version:u8, shape:[usize;3], spacing:[f64;3], endpoint:bool, labels:Vec<u8>,
+ volumes:Map<String,u8>, interfaces:Map<String,[String;2]>,
+ species:Vec<Species>, parameters:Map<String,Values>, reactions:Vec<Reaction>,
+ times:Vec<f64>, max_step:f64
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Species { name:String, domain:String, initial:Values, diffusion:f64 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reaction { domain:String, formula:String, changes:Map<String,i32>, reversible:bool }
+#[derive(Clone,Copy)]
+enum Op { Read(usize), Const(f64), Add,Sub,Mul,Div,Pow(i32) }
+
+struct Parser<'a>{s:&'a [u8], ops:Vec<Op>, names:Vec<String>}
+impl Parser<'_>{
+ fn peek(&mut self)->u8{
+  while self.s.first().is_some_and(u8::is_ascii_whitespace){self.s=&self.s[1..]}
+  self.s.first().copied().unwrap_or(0)
+ }
+ fn expr(&mut self,min:u8,depth:usize)->Result<()>{
+  ensure!(depth<32,"nesting");
+  let c=self.peek();
+  if c==b'(' {
+   self.s=&self.s[1..];self.expr(0,depth+1)?;
+   ensure!(self.peek()==b')',"closing parenthesis");self.s=&self.s[1..];
+  }else{
+   ensure!(c.is_ascii_alphabetic()||c==b'_',"identifier");
+   let n=self.s.iter().take_while(|x|x.is_ascii_alphanumeric()||**x==b'_').count();
+   self.ops.push(Op::Read(self.names.len()));
+   self.names.push(std::str::from_utf8(&self.s[..n])?.to_owned());self.s=&self.s[n..];
+  }
+  if self.peek()==b'^' {
+   self.s=&self.s[1..];self.peek();
+   let n=self.s.iter().take_while(|x|x.is_ascii_digit()).count();
+   let p=std::str::from_utf8(&self.s[..n])?.parse()?;
+   ensure!((1..=32).contains(&p),"power");self.ops.push(Op::Pow(p));self.s=&self.s[n..];
+  }
+  loop{
+   let (prec,op)=match self.peek(){b'+'=> (1,Op::Add), b'-'=>(1,Op::Sub),b'*'=>(2,Op::Mul),b'/'=>(2,Op::Div),_=>break};
+   if prec<min {break}
+   self.s=&self.s[1..];self.expr(prec+1,depth+1)?;self.ops.push(op);
+  }
+  Ok(())
+ }
+}
+#[derive(Clone,Copy)]
+struct Face{a:usize,b:usize,axis:usize}
+struct Law { ops:Vec<Op>, outputs:Vec<(usize,f64)>, reversible:bool }
+impl Law {
+ fn apply(&self,a:&[f64],b:&mut[f64])->Option<()>{
+  let mut stack=[0.;32];let mut n=0;
+  for op in &self.ops {
+   match *op{
+    Op::Read(i)=>{stack[n]=a[i];n+=1;}
+    Op::Const(v)=>{stack[n]=v;n+=1;}
+    Op::Pow(p)=>stack[n-1]=stack[n-1].powi(p),
+    _=>{n-=1;let y=stack[n];let x=stack[n-1];stack[n-1]=match op{
+     Op::Add=>x+y,Op::Sub=>x-y,Op::Mul=>x*y,Op::Div=>x/y,_=>unreachable!()};}
+   }
+   if !stack[n-1].is_finite(){return None}
+  }
+  let v=stack[0];if !self.reversible && v<0. {return None}
+  for &(i,c) in &self.outputs{b[i]+=c*v}Some(())
+ }
+}
+struct Grid {offset:usize, dims:[usize;3], factor:f64}
+pub struct Spatial {
+ initial:Vec<f64>, lengths:Vec<usize>, inactive:Vec<usize>,
+ steps:Vec<(usize,f64)>, grids:Vec<Grid>, edges:Vec<(usize,usize,f64,f64)>,laws:Vec<Law>
+}
+fn valid(s:&str)->bool{
+ !s.is_empty() && s.len()<=128 && s.bytes().enumerate().all(|(i,c)|c==b'_'||c.is_ascii_alphabetic()||i>0&&c.is_ascii_digit())
+}
+impl Spatial {
+ fn build(m:Model)->Result<Self>{
+  let dim=m.shape;
+  ensure!(m.version==1 && dim.iter().all(|&x|(2..=129).contains(&x)),"shape or version");
+  let n=dim.iter().product::<usize>();let stride=[dim[1]*dim[2],dim[2],1];
+  ensure!(n==m.labels.len() && n<=1_000_000 && m.spacing.iter().all(|x|(1e-9..=1e9).contains(x)),"geometry");
+  ensure!((2..=10001).contains(&m.times.len()) && m.times[0]==0. && m.max_step>0.,"clock");
+  ensure!(!m.species.is_empty() && m.species.len()<=256 && m.reactions.len()<=256 && m.interfaces.len()<=64,"size");
+  let mut used=[false;256];for &v in m.volumes.values(){ensure!(!used[v as usize],"duplicate label");used[v as usize]=true;}
+  ensure!(m.labels.iter().all(|&v|used[v as usize]),"label");
+  let width=|i:usize,d:usize|{let j=(i/stride[d])%dim[d];if m.endpoint && (j==0||j+1==dim[d]){0.5*m.spacing[d]}else{m.spacing[d]}};
+  let mut faces=Map::new();let mut pairs=std::collections::BTreeSet::new();
+  ensure!(n*(1+m.interfaces.len()+m.volumes.len())<=16_000_000,"geometry budget");
+  for (k,[a,b]) in &m.interfaces{
+   let x=*m.volumes.get(a).ok_or_else(||anyhow::anyhow!("side"))?;
+   let y=*m.volumes.get(b).ok_or_else(||anyhow::anyhow!("side"))?;
+   ensure!(x!=y && pairs.insert((x.min(y),x.max(y))) && !m.volumes.contains_key(k),"interface");
+   let mut list=vec![];
+   for d in 0..3{for i in 0..n{
+    if i/stride[d]%dim[d]+1==dim[d]{continue}
+    let j=i+stride[d];let (p,q)=(m.labels[i],m.labels[j]);
+    if (p,q)==(x,y){list.push(Face{a:i,b:j,axis:d})}
+    if (p,q)==(y,x){list.push(Face{a:j,b:i,axis:d})}
+   }}
+   ensure!(!list.is_empty(),"empty interface");faces.insert(k.clone(),list);
+  }
+  let mut plan=Self{initial:vec![],lengths:vec![],inactive:vec![],steps:vec![],grids:vec![],edges:vec![],laws:vec![]};
+  let mut fields=Map::new();let mut max_d=0f64;
+  for s in &m.species{
+   let off=plan.initial.len();let d=s.diffusion;
+   ensure!(valid(&s.name)&&fields.insert(s.name.clone(),(off,&s.domain)).is_none()&&!m.parameters.contains_key(&s.name)&&d>=0.,"species");
+   max_d=max_d.max(d);
+   let label=m.volumes.get(&s.domain);
+   let size=if let Some(v)=label{ensure!(m.labels.contains(v),"empty domain");n}else{
+    ensure!(d==0.,"surface diffusion");faces.get(&s.domain).ok_or_else(||anyhow::anyhow!("domain"))?.len()};
+   ensure!(off+size<=2_000_000 && (off+size)*m.times.len()<=20_000_000,"history budget");
+   plan.lengths.push(size);
+   let regular=d>0. && m.endpoint && m.spacing.iter().all(|&x|x==m.spacing[0]) && m.labels.iter().all(|v|Some(v)==label);
+   if regular{plan.grids.push(Grid{offset:off,dims:dim,factor:d/m.spacing[0].powi(2)})}
+   for i in 0..size{
+    let v=s.initial.get(i,size)?;ensure!(v>=0.,"initial");
+    if label.is_some_and(|&l|l!=m.labels[i]){
+     plan.inactive.push(off+i);plan.initial.push(0.);continue
+    }
+    plan.initial.push(v);
+    if d>0. && !regular{for k in 0..3{
+     let j=i+stride[k];if i/stride[k]%dim[k]+1<dim[k]&&m.labels[j]==m.labels[i]{
+      plan.edges.push((off+i,off+j,d/(m.spacing[k]*width(i,k)),d/(m.spacing[k]*width(j,k))));
+     }
+    }}
+   }
+  }
+  let mut work=plan.initial.len();
+  for r in &m.reactions{
+   ensure!(r.formula.len()<=4096 && !r.changes.is_empty(),"reaction");
+   let mut parser=Parser{s:r.formula.as_bytes(),ops:vec![],names:vec![]};
+   parser.expr(0,0)?;parser.peek();
+   ensure!(parser.s.is_empty()&&parser.ops.len()<=160,"formula");
+   let mut depth=0;
+   for op in &parser.ops{match op{Op::Read(_)=>depth+=1,Op::Pow(_)=>(),_=>depth-=1}ensure!((1..=32).contains(&depth),"stack");}
+   ensure!(depth==1,"stack");
+   let label=m.volumes.get(&r.domain);
+   let count=if let Some(l)=label{ensure!(m.labels.contains(l),"empty");n}else{faces.get(&r.domain).ok_or_else(||anyhow::anyhow!("domain"))?.len()};
+   work+=count*(parser.ops.len()+r.changes.len()+4);ensure!(work<=6_000_000,"plan budget");
+   for i in 0..count{
+    if label.is_some_and(|&l|m.labels[i]!=l){continue}
+    let address=|name:&str|->Result<(usize,f64)>{
+     let &(off,owner)=fields.get(name).ok_or_else(||anyhow::anyhow!("species"))?;
+     if owner==&r.domain{return Ok((off+i,1.))}
+     let pair=m.interfaces.get(&r.domain).ok_or_else(||anyhow::anyhow!("nonlocal"))?;
+     let face=faces[&r.domain][i];
+     let j=if owner==&pair[0]{face.a}else if owner==&pair[1]{face.b}else{bail!("nonlocal")};
+     Ok((off+j,1./width(j,face.axis)))
+    };
+    let mut ops=parser.ops.clone();
+    for op in &mut ops{if let Op::Read(id)=*op{
+     let name=&parser.names[id];
+     *op=if let Some(p)=m.parameters.get(name){Op::Const(p.get(i,count)?)}else{Op::Read(address(name)?.0)};
+    }}
+    let mut outputs=vec![];
+    for (k,&c) in &r.changes{ensure!(c!=0,"zero change");let (j,w)=address(k)?;outputs.push((j,w*c as f64))}
+    plan.laws.push(Law{ops,outputs,reversible:r.reversible});
+   }
+  }
+  let rate=(1./m.max_step).max(2.*max_d*m.spacing.iter().map(|h|1./(h*h)).sum::<f64>()/0.8);
+  let mut total=0usize;
+  for t in m.times.windows(2){
+   let dt=t[1]-t[0];ensure!(dt>0. && dt*rate<=25000.,"step");
+   let count=((dt*rate).ceil() as usize).max(1);total+=count;
+   ensure!(total<=25000 && total*work<=300_000_000,"work");
+   plan.steps.push((count,dt/count as f64));
+  }
+  Ok(plan)
+ }
+ fn advance(&self,a:&[f64],b:&mut[f64],dt:f64)->Option<()>{
+  b.fill(0.);
+  for grid in &self.grids{
+   let [z,y,x]=grid.dims;let plane=x*y;
+   let start=grid.offset;
+   for k in 0..z{for j in 0..y{
+    let base=start+k*plane+j*x;
+    let row=|i:usize|&a[i..i+x];
+    let p=row(base);let l=row(if j>0{base-x}else{base+x});let r=row(if j+1<y{base+x}else{base-x});
+    let u=row(if k>0{base-plane}else{base+plane});let v=row(if k+1<z{base+plane}else{base-plane});
+    let out=&mut b[base..base+x];
+    for i in 0..x{
+     let h=p[if i==0{1}else{i-1}]+p[if i+1==x{x-2}else{i+1}];
+     out[i]=grid.factor*(h+(l[i]+r[i])+(u[i]+v[i])-6.*p[i]);
+    }
+   }}
+  }
+  for &(i,j,x,y) in &self.edges{let diff=a[j]-a[i];b[i]+=x*diff;b[j]-=y*diff}
+  for law in &self.laws{law.apply(a,b)?;}
+  for (x,&v) in b.iter_mut().zip(a){*x=v+dt* *x;if !x.is_finite()||*x<0.{return None}}
+  Some(())
+ }
+ fn verify(&self,history:&[&[f64]])->Option<bool>{
+  let mut state=self.initial.clone();let mut tmp=vec![0.;state.len()];let mut end=tmp.clone();
+  for frame in 0..=self.steps.len(){
+   if frame>0{
+    let (steps,h)=self.steps[frame-1];
+    for _ in 0..steps{
+     self.advance(&state,&mut tmp,h)?;self.advance(&tmp,&mut end,h)?;
+     for (a,b) in state.iter_mut().zip(&end){*a=0.5*(*a+b)}
+    }
+   }
+   let mut off=0;
+   for (&len,values) in self.lengths.iter().zip(history){
+    let row=&values[frame*len..(frame+1)*len];
+    for (&v,&x) in row.iter().zip(&state[off..off+len]){
+     if !(v>=0. && (v-x).abs()<=1e-10){return Some(false)}
+    }
+    off+=len;
+   }
+   if !self.inactive.is_empty(){
+    let mut pos=0;let mut base=0;
+    for (&len,values) in self.lengths.iter().zip(history){
+     while pos<self.inactive.len() && self.inactive[pos]<base+len{
+      if values[frame*len+self.inactive[pos]-base]!=0.{return Some(false)}
+      pos+=1;
+     }
+     base+=len;
+    }
+   }
+  }
+  Some(true)
+ }
+}
+/// # Safety
+/// Input must remain readable for len bytes. Free the returned handle exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_spatial_new(data:*const u8,len:usize)->*mut Spatial{
+ if data.is_null()||len==0||len>64*1024*1024{return std::ptr::null_mut()}
+ catch_unwind(||{
+  let m=serde_json::from_slice(slice::from_raw_parts(data,len)).ok()?;
+  Some(Box::into_raw(Box::new(Spatial::build(m).ok()?)))
+ }).ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+/// # Safety
+/// Live plan. Provide count aligned buffers and their lengths in doubles. Keep all inputs immutable until return.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_spatial_verify(plan:*const Spatial,fields:*const *const f64,lengths:*const usize,count:usize)->i32{
+ if plan.is_null()||fields.is_null()||lengths.is_null(){return 1}
+ catch_unwind(||{
+  let p=&*plan;if count!=p.lengths.len(){return 1}
+  let mut h=Vec::with_capacity(count);
+  for i in 0..count{
+   let field=*fields.add(i);let n=*lengths.add(i);
+   if field.is_null()||!field.is_aligned()||n!=p.lengths[i]*(1+p.steps.len()){return 1}
+   h.push(slice::from_raw_parts(field,n));
+  }
+  match p.verify(&h){Some(true)=>0,Some(false)=>2,None=>1}
+ }).unwrap_or(1)
+}
+/// # Safety
+/// Pass null or a unique live handle with no calls in flight.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_spatial_free(plan:*mut Spatial){
+ if !plan.is_null(){drop(Box::from_raw(plan))}
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use serde_json::json;
+ fn sample()->serde_json::Value{
+  json!({"version":1,"shape":[2,2,2],"spacing":[1,1,1],"endpoint":true,"labels":[1,1,1,1,1,1,1,1],
+   "volumes":{"v":1},"interfaces":{},"species":[{"name":"a","domain":"v","diffusion":0,"initial":2}],
+   "parameters":{"k":0.5,"q":1},"reactions":[{"domain":"v","formula":"k*a^2/(q+a)","changes":{"a":-1},"reversible":false}],
+   "times":[0,0.125],"max_step":0.125})
+ }
+ #[test] fn abi(){
+  let doc=sample().to_string();unsafe{
+   let p=veribiota_spatial_new(doc.as_ptr(),doc.len());assert!(!p.is_null());
+   let mut h=[2.;16];let a=2.-0.125*2./3.;h[8..].fill((2.+a-0.125*0.5*a*a/(1.+a))*0.5);
+   let check=|v:&[f64]|veribiota_spatial_verify(p,&v.as_ptr(),&v.len(),1);
+   assert_eq!(check(&h),0);assert_eq!(check(&h[..15]),1);
+   for i in 0..16{let mut bad=h;bad[i]+=1e-7;assert_eq!(check(&bad),2);bad[i]=f64::NAN;assert_eq!(check(&bad),2)}
+   veribiota_spatial_free(p);
+  }
+ }
+ #[test]fn invalid(){
+  for s in ["a*","k*b","a^33","a^0","a+()","a b","k(a)","a+q)"]{
+   let mut v=sample();v["reactions"][0]["formula"]=json!(s);
+   assert!(Spatial::build(serde_json::from_value(v).unwrap()).is_err())
+  }
+ }
+ #[test]fn reflection(){
+  let mut v=sample();v["reactions"]=json!([]);v["species"][0]["diffusion"]=json!(1);
+  v["species"][0]["initial"]=json!([1,0,1,0,1,0,1,0]);
+  let p=Spatial::build(serde_json::from_value(v).unwrap()).unwrap();
+  let mut h=p.initial.clone();h.extend([0.8125,0.1875].repeat(4));
+  assert_eq!(p.verify(&[&h]),Some(true));
+ }
+}
