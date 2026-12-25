@@ -234,18 +234,6 @@ impl Dense {
             let [z, y, x] = grid.dims;
             let plane = x * y;
             let start = grid.offset;
-            // Specialize short lists outside the lattice loops so LLVM can
-            // vectorize contiguous interior spans on baseline targets.
-            if terms.len()<=2 {
-                let input=|t:&Linear| &a[t.src..t.src+z*plane];
-                match terms.as_slice() {
-                    []=>invalid |= Self::rows(grid,a,b,dt,[]),
-                    [t]=>invalid |= Self::rows(grid,a,b,dt,[(input(t),t)]),
-                    [t,u]=>invalid |= Self::rows(grid,a,b,dt,[(input(t),t),(input(u),u)]),
-                    _=>unreachable!()
-                }
-                continue;
-            }
             for k in 0..z {
                 for j in 0..y {
                     let base = start + k * plane + j * x;
@@ -263,12 +251,30 @@ impl Dense {
                     let lap = |i: usize, h: f64| {
                         grid.factor * (h + (l[i] + r[i]) + (u[i] + v[i]) - 6. * p[i])
                     };
+                    // Pure diffusion can finish the Euler stage in the same pass.
+                    // With reactions, retain contiguous passes for the rate arrays.
+                    if terms.is_empty() {
+                        let mut update = |i: usize, h: f64| {
+                            let next = p[i] + dt * lap(i, h);
+                            invalid |= !(next >= 0.) | (next > f64::MAX);
+                            next
+                        };
+                        out[0] = update(0, p[1] + p[1]);
+                        for i in 1..x - 1 {
+                            out[i] = update(i, p[i - 1] + p[i + 1]);
+                        }
+                        out[x - 1] = update(x - 1, p[x - 2] + p[x - 2]);
+                        continue;
+                    }
                     out[0] = lap(0, p[1] + p[1]);
                     for i in 1..x - 1 {
                         out[i] = lap(i, p[i - 1] + p[i + 1])
                     }
                     out[x - 1] = lap(x - 1, p[x - 2] + p[x - 2]);
                 }
+            }
+            if terms.is_empty() {
+                continue;
             }
             let target = &mut b[start..start + z * plane];
             for t in terms {
@@ -285,41 +291,6 @@ impl Dense {
             }
         }
         (!invalid).then_some(())
-    }
-    fn rows<const N:usize>(grid:&Grid,a:&[f64],b:&mut[f64],dt:f64,inputs:[(&[f64],&Linear);N])->bool{
-        let [z,y,x]=grid.dims;
-        let plane=x*y;
-        let start=grid.offset;
-        let mut invalid=false;
-        for k in 0..z {
-            for j in 0..y {
-                let pos=k*plane+j*x;
-                let base=start+pos;
-                let row=|idx:usize| &a[idx..idx+x];
-                let p=row(base);
-                let l=row(if j==0{base+x}else{base-x});
-                let r=row(if j+1==y{base-x}else{base+x});
-                let u=row(if k==0{base+plane}else{base-plane});
-                let v=row(if k+1==z{base-plane}else{base+plane});
-                let src=inputs.map(|(field,t)|(&field[pos..pos+x],t));
-                let out=&mut b[base..base+x];
-                let mut update=|i:usize,h:f64|{
-                    let mut d=grid.factor*(h+(l[i]+r[i])+(u[i]+v[i])-6.*p[i]);
-                    for (field,t) in &src {
-                        let rate=field[i]*t.k;
-                        invalid |= !t.reversible & (rate<0.);
-                        d+=rate*t.scale;
-                    }
-                    let next=p[i]+dt*d;
-                    invalid |= !(next>=0.) | (next>f64::MAX);
-                    next
-                };
-                out[0]=update(0,p[1]+p[1]);
-                for i in 1..x-1{out[i]=update(i,p[i-1]+p[i+1]);}
-                out[x-1]=update(x-1,p[x-2]+p[x-2]);
-            }
-        }
-        invalid
     }
     fn compile(p: &Spatial) -> Option<Self> {
         if p.grids.is_empty() || p.grids.len() != p.lengths.len() || !p.edges.is_empty() {
