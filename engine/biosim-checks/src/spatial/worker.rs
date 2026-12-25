@@ -159,9 +159,9 @@ pub unsafe extern "C" fn veribiota_adaptive_new(
         let plan=Spatial::build(m).ok()?;
         let steps=plan.steps.iter().map(|&(n,_)|n).sum();
         match select(plan.dense.is_some(),plan.initial.len(),steps,plan.steps.len()+1){
-            Execution::Inline=>Some((1,Box::into_raw(Box::new(plan)),std::ptr::null_mut()))
-            Execution::Batch(b)=>Some((2,std::ptr::null_mut(),spawn_worker(plan,b)?))
-            Execution::Stream=>Some((3,std::ptr::null_mut(),spawn_worker(plan,4)?))
+            Execution::Inline=>Some((1,Box::into_raw(Box::new(plan)),std::ptr::null_mut())),
+            Execution::Batch(b)=>Some((2,std::ptr::null_mut(),spawn_worker(plan,b)?)),
+            Execution::Stream=>Some((3,std::ptr::null_mut(),spawn_worker(plan,4)?)),
         }
     }).ok().flatten();
     if let Some((tag,spatial_handle,worker_handle))=created {
