@@ -97,6 +97,11 @@ pub unsafe extern "C" fn veribiota_worker_new(data: *const u8, len: usize, block
             return None;
         }
         let plan = Spatial::build(m).ok()?;
+        spawn_worker(plan,block)
+    }).ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+fn spawn_worker(plan: Spatial, block:usize)->Option<*mut Worker> {
         plan.dense.as_ref()?;
         let fields = plan.lengths.len();
         let sites = plan.lengths[0];
@@ -115,7 +120,66 @@ pub unsafe extern "C" fn veribiota_worker_new(data: *const u8, len: usize, block
             send:Some(send),verdict,thread:Some(thread),fields,sites,frames,block,
             active:false,failed:false,published:0,
         })))
-    }).ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+#[derive(Debug,PartialEq)]
+enum Execution {
+    Inline,
+    Batch(usize),
+    Stream,
+}
+
+fn select(dense:bool, values:usize, steps:usize, frames:usize)->Execution {
+    // Keep tiny jobs and models without a streaming kernel on the caller.
+    if !dense || frames<=4 || values.saturating_mul(steps)<=32768 {
+        return Execution::Inline;
+    }
+    if values>=32768 {
+        return Execution::Stream;
+    }
+    // Aim for 256 KiB per handoff, with at least two handoffs.
+    let batch=(32768/values).clamp(4,12).min(frames.div_ceil(2));
+    Execution::Batch(batch)
+}
+
+/// # Safety
+/// Provide len readable bytes and distinct writable output slots. A successful
+/// call transfers one handle. Dispatch using the returned tag and free once.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_adaptive_new(
+    data:*const u8,len:usize,inline:*mut *mut Spatial,worker:*mut *mut Worker
+)->i32{
+    if inline.is_null() || worker.is_null(){return 0}
+    *inline=std::ptr::null_mut();
+    *worker=std::ptr::null_mut();
+    if data.is_null() || len==0 || len>64*1024*1024 {return 0}
+    catch_unwind(||{
+        let m:Model=serde_json::from_slice(slice::from_raw_parts(data,len)).ok()?;
+        if m.cache_reference || m.workers>1 || m.tile_planes!=0{return None}
+        let plan=Spatial::build(m).ok()?;
+        let steps=plan.steps.iter().map(|&(n,_)|n).sum();
+        match select(plan.dense.is_some(),plan.initial.len(),steps,plan.steps.len()+1){
+            Execution::Inline=>{*inline=Box::into_raw(Box::new(plan));Some(1)}
+            Execution::Batch(b)=>{*worker=spawn_worker(plan,b)?;Some(2)}
+            Execution::Stream=>{*worker=spawn_worker(plan,4)?;Some(3)}
+        }
+    }).ok().flatten().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{select, Execution::*};
+    #[test]
+    fn frozen_boundaries() {
+        assert_eq!(select(true,1024,32,33),Inline);
+        assert_eq!(select(true,1025,32,33),Batch(12));
+        assert_eq!(select(true,4160,32,33),Batch(7));
+        assert_eq!(select(true,32767,32,33),Batch(4));
+        assert_eq!(select(true,32768,32,33),Stream);
+        assert_eq!(select(false,195360,32,33),Inline);
+        assert_eq!(select(true,10000,16,4),Inline);
+        assert_eq!(select(true,10000,16,5),Batch(3));
+    }
 }
 
 /// # Safety

@@ -24,6 +24,11 @@ int32_t veribiota_spatial_stream_blocks(const Spatial *plan, size_t block_frames
 /* One producer per worker. The worker owns its plan and thread.
    Pass block=0 to select a batch size by grid size. */
 typedef struct Worker Worker;
+/* Returns 0 for invalid input, 1 for synchronous replay, 2 for batched
+   replay, or 3 for streaming. Supply distinct empty output slots. On
+   success exactly one handle is returned. Use its existing free function. */
+int32_t veribiota_adaptive_new(const uint8_t *json, size_t bytes,
+                               Spatial **sync_plan, Worker **worker);
 Worker *veribiota_worker_new(const uint8_t *json, size_t bytes, size_t block);
 /* Begin returns the batch size, or zero on failure. Keep all allocations
    alive until finish returns. Lengths are in doubles for the whole run. */
