@@ -1,7 +1,7 @@
 name: Native spatial verification
 on:
   push:
-    branches: [native/veribiota-016, perf/veribiota-017]
+    branches: [native/veribiota-016, perf/veribiota-017, perf/veribiota-018]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --release --locked
+      - run: cargo test --release --locked --lib explicit_backend -- --nocapture
       - run: cargo build --release --locked --lib
       - run: python ../../tests/audit016/parity.py
       - run: rustfmt --edition 2021 src/spatial.rs
