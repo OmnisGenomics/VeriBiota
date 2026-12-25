@@ -1,0 +1,24 @@
+name: Worker isolation bench
+on:
+  push:
+    branches: [perf/veribiota-021]
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine/biosim-checks
+    steps:
+      - uses: actions/checkout@v4
+      - run: python ../../tests/audit021/controls.py
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked --lib
+      - run: python ../../tests/audit020/worker.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-ubuntu
+          if-no-files-found: error
+          path: engine/biosim-checks/target/release/libbiosim_checks.so
