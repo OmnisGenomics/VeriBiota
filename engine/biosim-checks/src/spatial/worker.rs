@@ -153,17 +153,22 @@ pub unsafe extern "C" fn veribiota_adaptive_new(
     *inline=std::ptr::null_mut();
     *worker=std::ptr::null_mut();
     if data.is_null() || len==0 || len>64*1024*1024 {return 0}
-    catch_unwind(||{
+    let created=catch_unwind(||{
         let m:Model=serde_json::from_slice(slice::from_raw_parts(data,len)).ok()?;
         if m.cache_reference || m.workers>1 || m.tile_planes!=0{return None}
         let plan=Spatial::build(m).ok()?;
         let steps=plan.steps.iter().map(|&(n,_)|n).sum();
         match select(plan.dense.is_some(),plan.initial.len(),steps,plan.steps.len()+1){
-            Execution::Inline=>{*inline=Box::into_raw(Box::new(plan));Some(1)}
-            Execution::Batch(b)=>{*worker=spawn_worker(plan,b)?;Some(2)}
-            Execution::Stream=>{*worker=spawn_worker(plan,4)?;Some(3)}
+            Execution::Inline=>Some((1,Box::into_raw(Box::new(plan)),std::ptr::null_mut()))
+            Execution::Batch(b)=>Some((2,std::ptr::null_mut(),spawn_worker(plan,b)?))
+            Execution::Stream=>Some((3,std::ptr::null_mut(),spawn_worker(plan,4)?))
         }
-    }).ok().flatten().unwrap_or(0)
+    }).ok().flatten();
+    if let Some((tag,spatial_handle,worker_handle))=created {
+        *inline=spatial_handle;
+        *worker=worker_handle;
+        tag
+    }else{0}
 }
 
 #[cfg(test)]
