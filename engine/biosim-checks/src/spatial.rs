@@ -185,7 +185,100 @@ struct Grid {
     dims: [usize; 3],
     factor: f64,
 }
+// Dense endpoint grids with local first-order reactions. Collapse consecutive
+// scalar laws only after checking every site's addresses and coefficients.
+#[derive(PartialEq,Clone,Copy)]
+struct Linear { src:usize, k:f64, reversible:bool, dst:usize, scale:f64 }
+struct Dense {terms:Vec<Vec<Linear>>}
+impl Dense {
+ fn compile(p:&Spatial)->Option<Self>{
+  if p.grids.is_empty()||p.grids.len()!=p.lengths.len()||!p.edges.is_empty(){return None}
+  let n=p.lengths[0];
+  if p.grids.iter().enumerate().any(|(i,g)|g.offset!=i*n||g.dims!=p.grids[0].dims)||p.laws.len()%n!=0{return None}
+  let mut terms=vec![vec![];p.grids.len()];
+  for block in p.laws.chunks_exact(n){
+   let parse=|law:&Law,i:usize|->Option<Vec<Linear>>{
+    let (src,k)=match law.ops.as_slice(){
+     [Op::Read(j),Op::Const(k),Op::Mul]|[Op::Const(k),Op::Read(j),Op::Mul] if *j%n==i=>(*j-i,*k),
+     _=>return None
+    };
+    law.outputs.iter().map(|&(j,scale)|{
+      if j%n!=i{return None}
+      Some(Linear{src,k,reversible:law.reversible,dst:j/n,scale})
+    }).collect()
+   };
+   let first=parse(&block[0],0)?;
+   for (i,law) in block.iter().enumerate().skip(1){if parse(law,i)?!=first{return None}}
+   for t in first {terms[t.dst].push(t)}
+  }
+  Some(Self{terms})
+ }
+}
+#[cfg(target_arch="x86_64")]
+impl Dense {
+ // Each vector starts at column >=1. Only the rightmost neighbor can
+ // exceed the row, and that lane reflects to the left neighbor.
+ #[target_feature(enable="avx512f")]
+ unsafe fn step(&self,p:&Spatial,a:&[f64],out:&mut[f64],dt:f64)->Option<()> {
+  use std::arch::x86_64::*;
+  let [z,y,x]=p.grids[0].dims;
+  let plane=x*y;
+  let time=_mm512_set1_pd(dt);
+  let mut bad=0u8;
+  let mut invalid=false;
+  for (grid,terms) in p.grids.iter().zip(&self.terms){
+   let factor=_mm512_set1_pd(grid.factor);
+   for k in 0..z {for j in 0..y {
+    let pos=k*plane+j*x;
+    let base=grid.offset+pos;
+    let l=if j==0{base+x}else{base-x};
+    let r=if j+1==y{base-x}else{base+x};
+    let u=if k==0{base+plane}else{base-plane};
+    let v=if k+1==z{base-plane}else{base+plane};
+    let mut i=1;
+    while i+8<=x {
+     // The planner guarantees n contiguous entries per grid and checks
+     // the same-site offsets for every linear input before dispatch.
+     let load=|idx:usize|_mm512_loadu_pd(a.as_ptr().add(idx));
+     let center=load(base+i);
+     let left=load(base+i-1);
+     let right=_mm512_mask_loadu_pd(left,if i+8==x{0x7f}else{0xff},a.as_ptr().add(base+i+1));
+     let h=_mm512_add_pd(left,right);
+     let s=_mm512_add_pd(_mm512_add_pd(h,_mm512_add_pd(load(l+i),load(r+i))),_mm512_add_pd(load(u+i),load(v+i)));
+     let mut d=_mm512_mul_pd(factor,_mm512_sub_pd(s,_mm512_mul_pd(_mm512_set1_pd(6.),center)));
+     for t in terms {
+      let rate=_mm512_mul_pd(load(t.src+pos+i),_mm512_set1_pd(t.k));
+      if !t.reversible {bad|=_mm512_cmp_pd_mask::<_CMP_LT_OQ>(rate,_mm512_setzero_pd());}
+      d=_mm512_add_pd(d,_mm512_mul_pd(_mm512_set1_pd(t.scale),rate));
+     }
+     let next=_mm512_add_pd(center,_mm512_mul_pd(time,d));
+     bad|=_mm512_cmp_pd_mask::<_CMP_NGE_UQ>(next,_mm512_setzero_pd())|_mm512_cmp_pd_mask::<_CMP_GT_OQ>(next,_mm512_set1_pd(f64::MAX));
+     _mm512_storeu_pd(out.as_mut_ptr().add(base+i),next);
+     i+=8;
+    }
+    for q in std::iter::once(0).chain(i..x){
+     let h=a[base+if q==0{1}else{q-1}]+a[base+if q+1==x{x-2}else{q+1}];
+     let mut d=grid.factor*(h+(a[l+q]+a[r+q])+(a[u+q]+a[v+q])-6.*a[base+q]);
+     for t in terms {
+      let rate=a[t.src+pos+q]*t.k;
+      invalid|=!t.reversible && rate<0.;
+      d+=t.scale*rate;
+     }
+     let next=a[base+q]+dt*d;
+     invalid|=!next.is_finite()||next<0.;
+     out[base+q]=next;
+    }
+   }}
+  }
+  (bad==0&&!invalid).then_some(())
+ }
+}
+
+#[derive(Default)]
+struct Scratch {state:Vec<f64>,tmp:Vec<f64>,end:Vec<f64>}
 pub struct Spatial {
+    scratch:std::sync::Mutex<Scratch>,
+    dense:Option<Dense>,
     reference: Option<Vec<f64>>,
     initial: Vec<f64>,
     lengths: Vec<usize>,
@@ -282,7 +375,7 @@ impl Spatial {
             ensure!(!list.is_empty(), "empty interface");
             faces.insert(k.clone(), list);
         }
-        let mut plan = Self {
+        let mut plan = Self {scratch:Default::default(),dense:None,
             initial: vec![],
             lengths: vec![],
             inactive: vec![],
@@ -456,6 +549,7 @@ impl Spatial {
             ensure!(total <= 25000 && total * work <= 300_000_000, "work");
             plan.steps.push((count, dt / count as f64));
         }
+        plan.dense=Dense::compile(&plan);
         if m.cache_reference {
             let mut reference = Vec::with_capacity(plan.initial.len() * m.times.len());
             plan.drive(|_, state| {
@@ -468,6 +562,12 @@ impl Spatial {
         Ok(plan)
     }
     fn advance(&self, a: &[f64], b: &mut [f64], dt: f64) -> Option<()> {
+        #[cfg(target_arch="x86_64")]
+        if let Some(d)=&self.dense {
+            if is_x86_feature_detected!("avx512f") {
+                return unsafe{d.step(self,a,b,dt)};
+            }
+        }
         b.fill(0.);
         for grid in &self.grids {
             let [z, y, x] = grid.dims;
@@ -523,21 +623,22 @@ impl Spatial {
         Some(())
     }
     fn drive(&self, mut visit: impl FnMut(usize, &[f64]) -> bool) -> Option<bool> {
-        let mut state = self.initial.clone();
-        let mut tmp = vec![0.; state.len()];
-        let mut end = tmp.clone();
+        let mut local=Scratch::default();
+        let mut guard=self.scratch.try_lock().ok();
+        let Scratch{state,tmp,end}=guard.as_deref_mut().unwrap_or(&mut local);
+        state.clone_from(&self.initial);
+        tmp.resize(state.len(),0.);
+        end.resize(state.len(),0.);
         for frame in 0..=self.steps.len() {
             if frame > 0 {
                 let (steps, h) = self.steps[frame - 1];
                 for _ in 0..steps {
-                    self.advance(&state, &mut tmp, h)?;
-                    self.advance(&tmp, &mut end, h)?;
-                    for (a, b) in state.iter_mut().zip(&end) {
+                    self.advance(state, tmp, h)?;
+                    self.advance(tmp, end, h)?;
+                    let mut invalid=false; for (a, b) in state.iter_mut().zip(end.iter()) {
                         *a = 0.5 * (*a + b);
-                        if !a.is_finite() {
-                            return None;
-                        }
-                    }
+                        invalid |= !a.is_finite();
+                    } if invalid{return None}
                 }
             }
             if !visit(frame, &state) {
@@ -551,11 +652,11 @@ impl Spatial {
             let mut off = 0;
             for (&len, values) in self.lengths.iter().zip(history) {
                 let row = &values[frame * len..(frame + 1) * len];
-                for (&v, &x) in row.iter().zip(&state[off..off + len]) {
-                    if !(v >= 0. && (v - x).abs() <= 1e-10) {
-                        return false;
-                    }
+                let mut bad=false;
+                for (&v,&x) in row.iter().zip(&state[off..off+len]) {
+                    bad |= !((v>=0.) & ((v-x).abs()<=1e-10));
                 }
+                if bad {return false}
                 off += len;
             }
             if !self.inactive.is_empty() {
@@ -725,4 +826,21 @@ mod tests {
         a[9] = 1e-13;
         assert_eq!(p.verify(&[&a, &b]), Some(false));
     }
+#[test]
+fn dense_matches_scalar(){
+ for x in 2..=36{
+  let mut v=sample();let n=6*x;
+  v["shape"]=json!([2,3,x]);v["labels"]=json!(vec![1;n]);
+  v["species"][0]["initial"]=json!((0..n).map(|i|0.2+((i*11)%17) as f64/20.).collect::<Vec<_>>());
+  v["species"][0]["diffusion"]=json!(0.4);
+  v["reactions"][0]["formula"]=json!("k*a");
+  let mut p=Spatial::build(serde_json::from_value(v).unwrap()).unwrap();
+  assert!(p.dense.is_some());
+  let mut a=vec![0.;n];let mut b=a.clone();
+  p.advance(&p.initial,&mut a,0.01).unwrap();
+  p.dense=None;
+  p.advance(&p.initial,&mut b,0.01).unwrap();
+  assert_eq!(a,b);
+ }
+}
 }

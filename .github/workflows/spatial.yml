@@ -1,7 +1,7 @@
 name: Native spatial verification
 on:
   push:
-    branches: [native/veribiota-016]
+    branches: [perf/veribiota-017]
   workflow_dispatch:
 permissions:
   contents: read
