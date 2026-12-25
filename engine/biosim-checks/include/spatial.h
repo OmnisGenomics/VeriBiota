@@ -12,6 +12,15 @@ Spatial *veribiota_spatial_new(const uint8_t *json, size_t bytes);
    Returns 0 on match, 1 on invalid input or undefined replay, 2 on mismatch. */
 int32_t veribiota_spatial_verify(const Spatial *plan, const double *const *fields,
                                 const size_t *lengths, size_t count);
+/* Dense live plans only. Provider must set one pointer per species
+   to consecutive immutable frames starting at first. Each pointer must
+   remain valid until the next callback or return. Return zero on success.
+   A nonzero provider result cancels verification with status 1. */
+typedef int32_t (*VeriBiotaProvider)(size_t first, const double **fields,
+                                    size_t count, size_t doubles_per_field);
+int32_t veribiota_spatial_stream(const Spatial *plan, VeriBiotaProvider provider);
+int32_t veribiota_spatial_stream_blocks(const Spatial *plan, size_t block_frames,
+                                      VeriBiotaProvider provider);
 /* Release once, after concurrent readers have finished. */
 void veribiota_spatial_free(Spatial *plan);
 #ifdef __cplusplus

@@ -23,6 +23,7 @@ jobs:
       - run: cargo build --release --locked --lib
       - run: python ../../tests/audit016/parity.py
       - run: python ../../tests/audit018/dense.py
+      - run: python ../../tests/audit019/stream.py
       - run: rustfmt --edition 2021 src/spatial.rs
       - uses: actions/upload-artifact@v4
         with:

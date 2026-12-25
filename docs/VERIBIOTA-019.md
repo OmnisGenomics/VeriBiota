@@ -1,0 +1,7 @@
+# Experimental live spatial scaling
+
+All options are opt-in. For dense AVX-512 plans, tile_planes selects a positive Z slab thickness up to 129. Set workers to 1 for serial tiles or up to 8, no more than the number of planes. Each scoped worker owns its scratch storage. A stage computes a one-plane halo on both sides before the next stage writes only its assigned core. Workers join at every RK2 substep. This incurs scheduling and extra halo work. The default remains ordinary replay.
+
+The [C header](../engine/biosim-checks/include/spatial.h) declares two blocking streaming functions. Use a live dense plan without cache_reference. The provider receives the first requested frame index, an output array of pointers, species count and the required number of doubles per species. Return a zero status and supply one aligned, immutable pointer per species. Each buffer covers the whole requested block in time-major order. The last block may be shorter. The producer must publish only complete frames and keep them alive and unchanged through consumption. A provider error cancels the call. An early verifier exit must also be handled by the producer.
+
+Streaming compares every frame against independently advanced state. It does not authenticate later mutations of consumed arrays. It does not require or retain a trusted trajectory. The caller controls synchronization and must wait for the final verdict. See tests/audit019/stream.py for callback and failure examples.

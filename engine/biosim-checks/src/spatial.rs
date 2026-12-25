@@ -26,8 +26,10 @@ impl Values {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
-    #[serde(default)] tile_planes:usize,
-    #[serde(default)] workers:usize,
+    #[serde(default)]
+    tile_planes: usize,
+    #[serde(default)]
+    workers: usize,
     #[serde(default)]
     backend: Backend,
     #[serde(default)]
@@ -352,21 +354,29 @@ impl Dense {
     // Each vector starts at column >=1. Only the rightmost neighbor can
     // exceed the row, and that lane reflects to the left neighbor.
     #[target_feature(enable = "avx512f")]
-    unsafe fn slab(&self, p: &Spatial, a: &[f64], outputs: &mut [&mut [f64]], dt:f64, range:std::ops::Range<usize>, origin:usize) -> Option<()> {
+    unsafe fn slab(
+        &self,
+        p: &Spatial,
+        a: &[f64],
+        outputs: &mut [&mut [f64]],
+        dt: f64,
+        range: std::ops::Range<usize>,
+        origin: usize,
+    ) -> Option<()> {
         use std::arch::x86_64::*;
         let [z, y, x] = p.grids[0].dims;
         let plane = x * y;
         let time = _mm512_set1_pd(dt);
         let mut bad = 0u8;
         let mut invalid = false;
-        for ((grid, terms),out) in p.grids.iter().zip(&self.terms).zip(outputs) {
+        for ((grid, terms), out) in p.grids.iter().zip(&self.terms).zip(outputs) {
             let factor = _mm512_set1_pd(grid.factor);
             for k in range.clone() {
                 for j in 0..y {
                     let pos = k * plane + j * x;
                     let base = grid.offset + pos;
-                    let dest = pos-origin*plane;
-                    let dst = &mut out[dest..dest+x];
+                    let dest = pos - origin * plane;
+                    let dst = &mut out[dest..dest + x];
                     let l = if j == 0 { base + x } else { base - x };
                     let r = if j + 1 == y { base - x } else { base + x };
                     let u = if k == 0 { base + plane } else { base - plane };
@@ -429,50 +439,63 @@ impl Dense {
         }
         (bad == 0 && !invalid).then_some(())
     }
-    #[target_feature(enable="avx512f")]
-    unsafe fn step(&self,p:&Spatial,a:&[f64],out:&mut[f64],dt:f64)->Option<()> {
-        let mut fields:Vec<_>=out.chunks_exact_mut(p.lengths[0]).collect();
-        self.slab(p,a,&mut fields,dt,0..p.grids[0].dims[0],0)
+    #[target_feature(enable = "avx512f")]
+    unsafe fn step(&self, p: &Spatial, a: &[f64], out: &mut [f64], dt: f64) -> Option<()> {
+        let mut fields: Vec<_> = out.chunks_exact_mut(p.lengths[0]).collect();
+        self.slab(p, a, &mut fields, dt, 0..p.grids[0].dims[0], 0)
     }
 
     // Every second-stage read has radius one. Recompute one first-stage
     // halo on each side, and write only the worker's disjoint core.
-    fn tiled(&self,p:&Spatial,a:&[f64],out:&mut[f64],lanes:&mut Vec<Vec<f64>>,h:f64)->Option<()> {
-        let [z,y,x]=p.grids[0].dims;
-        let planes=z.div_ceil(p.workers);
-        let size=planes*x*y;
-        let n=p.lengths[0];
-        let groups=z.div_ceil(planes);
-        lanes.resize_with(groups,Vec::new);
-        let mut segments:Vec<Vec<&mut[f64]>>=(0..groups).map(|_|Vec::new()).collect();
-        for field in out.chunks_exact_mut(n){
-            for (group,chunk) in segments.iter_mut().zip(field.chunks_mut(size)){ group.push(chunk); }
+    fn tiled(
+        &self,
+        p: &Spatial,
+        a: &[f64],
+        out: &mut [f64],
+        lanes: &mut Vec<Vec<f64>>,
+        h: f64,
+    ) -> Option<()> {
+        let [z, y, x] = p.grids[0].dims;
+        let planes = z.div_ceil(p.workers);
+        let size = planes * x * y;
+        let n = p.lengths[0];
+        let groups = z.div_ceil(planes);
+        lanes.resize_with(groups, Vec::new);
+        let mut segments: Vec<Vec<&mut [f64]>> = (0..groups).map(|_| Vec::new()).collect();
+        for field in out.chunks_exact_mut(n) {
+            for (group, chunk) in segments.iter_mut().zip(field.chunks_mut(size)) {
+                group.push(chunk);
+            }
         }
-        let work=|id:usize,tmp:&mut Vec<f64>,mut dst:Vec<&mut[f64]>|->Option<()>{
-            tmp.resize(a.len(),0.);
-            let lo=id*planes;
-            let hi=(lo+planes).min(z);
-            for start in (lo..hi).step_by(p.tile){
-                let stop=(start+p.tile).min(hi);
-                let halo=start.saturating_sub(1)..(stop+1).min(z);
+        let work = |id: usize, tmp: &mut Vec<f64>, mut dst: Vec<&mut [f64]>| -> Option<()> {
+            tmp.resize(a.len(), 0.);
+            let lo = id * planes;
+            let hi = (lo + planes).min(z);
+            for start in (lo..hi).step_by(p.tile) {
+                let stop = (start + p.tile).min(hi);
+                let halo = start.saturating_sub(1)..(stop + 1).min(z);
                 // Plan construction requires AVX-512F. Full input arrays
                 // retain global coordinates, outputs have checked row slices.
                 unsafe {
-                    let mut scratch:Vec<_>=tmp.chunks_exact_mut(n).collect();
-                    self.slab(p,a,&mut scratch,h,halo,0)?;
-                    self.slab(p,tmp,&mut dst,h,start..stop,lo)?;
+                    let mut scratch: Vec<_> = tmp.chunks_exact_mut(n).collect();
+                    self.slab(p, a, &mut scratch, h, halo, 0)?;
+                    self.slab(p, tmp, &mut dst, h, start..stop, lo)?;
                 }
             }
             Some(())
         };
-        if groups==1 {return work(0,&mut lanes[0],segments.pop()?)}
-        std::thread::scope(|scope|{
-            let mut handles=vec![];
-            for (i,(tmp,dst)) in lanes.iter_mut().zip(segments).enumerate(){
-                let f=&work;
-                handles.push(scope.spawn(move ||f(i,tmp,dst)));
+        if groups == 1 {
+            return work(0, &mut lanes[0], segments.pop()?);
+        }
+        std::thread::scope(|scope| {
+            let mut handles = vec![];
+            for (i, (tmp, dst)) in lanes.iter_mut().zip(segments).enumerate() {
+                let f = &work;
+                handles.push(scope.spawn(move || f(i, tmp, dst)));
             }
-            for h in handles{h.join().ok()??;}
+            for h in handles {
+                h.join().ok()??;
+            }
             Some(())
         })
     }
@@ -564,13 +587,14 @@ impl Dense {
 
 #[derive(Default)]
 struct Scratch {
-    lanes:Vec<Vec<f64>>,
+    lanes: Vec<Vec<f64>>,
     state: Vec<f64>,
     tmp: Vec<f64>,
     end: Vec<f64>,
 }
 pub struct Spatial {
-    tile:usize, workers:usize,
+    tile: usize,
+    workers: usize,
     backend: Backend,
     scratch: std::sync::Mutex<Scratch>,
     dense: Option<Dense>,
@@ -670,7 +694,9 @@ impl Spatial {
             ensure!(!list.is_empty(), "empty interface");
             faces.insert(k.clone(), list);
         }
-        let mut plan = Self {tile:m.tile_planes, workers:m.workers.max(1),
+        let mut plan = Self {
+            tile: m.tile_planes,
+            workers: m.workers.max(1),
             backend: m.backend.resolve()?,
             scratch: Default::default(),
             dense: None,
@@ -848,10 +874,19 @@ impl Spatial {
             plan.steps.push((count, dt / count as f64));
         }
         plan.dense = Dense::compile(&plan);
-        ensure!(m.workers<=8 && (plan.workers==1 || plan.tile>0),"invalid workers");
-        if plan.tile>0 {
-            ensure!(plan.tile<=129 && plan.backend==Backend::Avx512 && plan.dense.is_some(),"tiles require dense AVX-512");
-            ensure!(plan.workers<=plan.grids[0].dims[0],"workers exceed planes");
+        ensure!(
+            m.workers <= 8 && (plan.workers == 1 || plan.tile > 0),
+            "invalid workers"
+        );
+        if plan.tile > 0 {
+            ensure!(
+                plan.tile <= 129 && plan.backend == Backend::Avx512 && plan.dense.is_some(),
+                "tiles require dense AVX-512"
+            );
+            ensure!(
+                plan.workers <= plan.grids[0].dims[0],
+                "workers exceed planes"
+            );
         }
         if m.cache_reference {
             let mut reference = Vec::with_capacity(plan.initial.len() * m.times.len());
@@ -932,7 +967,12 @@ impl Spatial {
     fn drive(&self, mut visit: impl FnMut(usize, &[f64]) -> bool) -> Option<bool> {
         let mut local = Scratch::default();
         let mut guard = self.scratch.try_lock().ok();
-        let Scratch { state, tmp, end, lanes } = guard.as_deref_mut().unwrap_or(&mut local);
+        let Scratch {
+            state,
+            tmp,
+            end,
+            lanes,
+        } = guard.as_deref_mut().unwrap_or(&mut local);
         state.clone_from(&self.initial);
         tmp.resize(state.len(), 0.);
         end.resize(state.len(), 0.);
@@ -940,12 +980,12 @@ impl Spatial {
             if frame > 0 {
                 let (steps, h) = self.steps[frame - 1];
                 for _ in 0..steps {
-                    if self.tile>0 {
-                        #[cfg(target_arch="x86_64")]
-                        self.dense.as_ref()?.tiled(self,state,end,lanes,h)?;
-                        #[cfg(not(target_arch="x86_64"))]
+                    if self.tile > 0 {
+                        #[cfg(target_arch = "x86_64")]
+                        self.dense.as_ref()?.tiled(self, state, end, lanes, h)?;
+                        #[cfg(not(target_arch = "x86_64"))]
                         return None;
-                    }else{
+                    } else {
                         self.advance(state, tmp, h)?;
                         self.advance(tmp, end, h)?;
                     }
@@ -1062,29 +1102,60 @@ pub unsafe extern "C" fn veribiota_spatial_verify(
 /// Keep them immutable and live until the next callback or return. Do not unwind.
 #[no_mangle]
 pub unsafe extern "C" fn veribiota_spatial_stream(
-    plan:*const Spatial,
-    provider:Option<unsafe extern "C" fn(usize,*mut *const f64,usize,usize)->i32>
-)->i32 {
-    let (Some(p),Some(get))=(plan.as_ref(),provider) else{return 1};
-    if p.reference.is_some() || p.dense.is_none(){return 1}
-    catch_unwind(||{
-        let n=p.lengths[0];
-        let mut ptrs=vec![std::ptr::null();p.lengths.len()];
-        let mut invalid=false;
-        let result=p.drive(|frame,state|{
+    plan: *const Spatial,
+    provider: Option<unsafe extern "C" fn(usize, *mut *const f64, usize, usize) -> i32>,
+) -> i32 {
+    veribiota_spatial_stream_blocks(plan,1,provider)
+}
+/// # Safety
+/// As for veribiota_spatial_stream. Provider receives the first frame
+/// of a block and the total required doubles per species for this block.
+/// Supply consecutive complete frames in each buffer.
+#[no_mangle]
+pub unsafe extern "C" fn veribiota_spatial_stream_blocks(
+    plan: *const Spatial, block:usize,
+    provider: Option<unsafe extern "C" fn(usize, *mut *const f64, usize, usize) -> i32>,
+) -> i32 {
+    if block==0 || block>10001 {return 1;}
+    let (Some(p), Some(get)) = (plan.as_ref(), provider) else {
+        return 1;
+    };
+    if p.reference.is_some() || p.dense.is_none() {
+        return 1;
+    }
+    catch_unwind(|| {
+        let n = p.lengths[0];
+        let mut ptrs = vec![std::ptr::null(); p.lengths.len()];
+        let mut invalid = false;
+        let result = p.drive(|frame, state| {
+            let within=frame%block;
+            if within==0 {
+            let frames=block.min(p.steps.len()+1-frame);
             ptrs.fill(std::ptr::null());
-            if get(frame,ptrs.as_mut_ptr(),ptrs.len(),n)!=0{invalid=true;return false}
-            let mut bad=false;
-            for (&ptr,field) in ptrs.iter().zip(state.chunks_exact(n)){
-                if ptr.is_null()||!ptr.is_aligned(){invalid=true;return false}
-                for (&v,&x) in slice::from_raw_parts(ptr,n).iter().zip(field){
-                    bad|=!((v>=0.) & ((v-x).abs()<=1e-10));
+            if get(frame, ptrs.as_mut_ptr(), ptrs.len(), n*frames) != 0 {
+                invalid = true;
+                return false;
+            }
+            }
+            let mut bad = false;
+            for (&ptr, field) in ptrs.iter().zip(state.chunks_exact(n)) {
+                if ptr.is_null() || !ptr.is_aligned() {
+                    invalid = true;
+                    return false;
+                }
+                for (&v, &x) in slice::from_raw_parts(ptr.add(within*n), n).iter().zip(field) {
+                    bad |= !((v >= 0.) & ((v - x).abs() <= 1e-10));
                 }
             }
             !bad
         });
-        match result {Some(true)=>0,Some(false) if !invalid=>2,_=>1}
-    }).unwrap_or(1)
+        match result {
+            Some(true) => 0,
+            Some(false) if !invalid => 2,
+            _ => 1,
+        }
+    })
+    .unwrap_or(1)
 }
 /// # Safety
 /// Pass null or a unique live handle with no calls in flight.
@@ -1264,25 +1335,43 @@ mod tests {
     }
 
     #[test]
-    fn tiled_replay_matches_every_frame(){
-        let mut v=sample();
-        let n=9*3*17;
-        v["shape"]=json!([9,3,17]);v["labels"]=json!(vec![1;n]);
-        v["species"][0]["initial"]=json!((0..n).map(|i|0.5+(i%11) as f64/11.).collect::<Vec<_>>());
-        v["species"][0]["diffusion"]=json!(0.4);
-        v["reactions"][0]["formula"]=json!("k*a");
-        v["times"]=json!([0.,0.025,0.125]); v["max_step"]=json!(0.01);
-        let build=|v|Spatial::build(serde_json::from_value(v).unwrap());
-        let mut expected=vec![];
-        build(v.clone()).unwrap().drive(|_,s|{expected.extend_from_slice(s);true}).unwrap();
-        for workers in [1,2,4]{
-            for tile in [1,3,8]{
-                v["tile_planes"]=json!(tile);v["workers"]=json!(workers);
-                if Backend::Avx512.resolve().is_err(){assert!(build(v.clone()).is_err());continue}
-                let p=build(v.clone()).unwrap();
-                let mut got=vec![];
-                p.drive(|_,s|{got.extend_from_slice(s);true}).unwrap();
-                assert_eq!(got,expected);
+    fn tiled_replay_matches_every_frame() {
+        let mut v = sample();
+        let n = 9 * 3 * 17;
+        v["shape"] = json!([9, 3, 17]);
+        v["labels"] = json!(vec![1; n]);
+        v["species"][0]["initial"] = json!((0..n)
+            .map(|i| 0.5 + (i % 11) as f64 / 11.)
+            .collect::<Vec<_>>());
+        v["species"][0]["diffusion"] = json!(0.4);
+        v["reactions"][0]["formula"] = json!("k*a");
+        v["times"] = json!([0., 0.025, 0.125]);
+        v["max_step"] = json!(0.01);
+        let build = |v| Spatial::build(serde_json::from_value(v).unwrap());
+        let mut expected = vec![];
+        build(v.clone())
+            .unwrap()
+            .drive(|_, s| {
+                expected.extend_from_slice(s);
+                true
+            })
+            .unwrap();
+        for workers in [1, 2, 4] {
+            for tile in [1, 3, 8] {
+                v["tile_planes"] = json!(tile);
+                v["workers"] = json!(workers);
+                if Backend::Avx512.resolve().is_err() {
+                    assert!(build(v.clone()).is_err());
+                    continue;
+                }
+                let p = build(v.clone()).unwrap();
+                let mut got = vec![];
+                p.drive(|_, s| {
+                    got.extend_from_slice(s);
+                    true
+                })
+                .unwrap();
+                assert_eq!(got, expected);
             }
         }
     }
