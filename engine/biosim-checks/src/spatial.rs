@@ -26,7 +26,8 @@ impl Values {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
-    #[serde(default)] backend: Backend,
+    #[serde(default)]
+    backend: Backend,
     #[serde(default)]
     cache_reference: bool,
     version: u8,
@@ -196,30 +197,55 @@ struct Linear {
     dst: usize,
     scale: f64,
 }
-#[derive(Clone,Copy,Deserialize,Default,Debug,PartialEq)]
-#[serde(rename_all="lowercase")]
-enum Backend { #[default] Auto, Portable, Avx2, Avx512 }
+#[derive(Clone, Copy, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Backend {
+    #[default]
+    Auto,
+    Portable,
+    Avx2,
+    Avx512,
+}
 impl Backend {
- fn resolve(self)->Result<Self>{
-    #[cfg(target_arch="x86_64")]
-    {
-     if matches!(self,Self::Auto|Self::Avx512) && is_x86_feature_detected!("avx512f"){return Ok(Self::Avx512)}
-     if matches!(self,Self::Auto|Self::Avx2) && is_x86_feature_detected!("avx2"){return Ok(Self::Avx2)}
+    fn resolve(self) -> Result<Self> {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if matches!(self, Self::Auto | Self::Avx512) && is_x86_feature_detected!("avx512f") {
+                return Ok(Self::Avx512);
+            }
+            if matches!(self, Self::Auto | Self::Avx2) && is_x86_feature_detected!("avx2") {
+                return Ok(Self::Avx2);
+            }
+        }
+        ensure!(
+            matches!(self, Self::Auto | Self::Portable),
+            "unsupported backend"
+        );
+        Ok(Self::Portable)
     }
-    ensure!(matches!(self,Self::Auto|Self::Portable),"unsupported backend");
-    Ok(Self::Portable)
- }
 }
 struct Dense {
     terms: Vec<Vec<Linear>>,
 }
 impl Dense {
-    fn portable(&self,p:&Spatial,a:&[f64],b:&mut[f64],dt:f64)->Option<()>{
-        let mut invalid=false;
-        for (grid,terms) in p.grids.iter().zip(&self.terms) {
+    fn portable(&self, p: &Spatial, a: &[f64], b: &mut [f64], dt: f64) -> Option<()> {
+        let mut invalid = false;
+        for (grid, terms) in p.grids.iter().zip(&self.terms) {
             let [z, y, x] = grid.dims;
             let plane = x * y;
             let start = grid.offset;
+            // Specialize short lists outside the lattice loops so LLVM can
+            // vectorize contiguous interior spans on baseline targets.
+            if terms.len()<=2 {
+                let input=|t:&Linear| &a[t.src..t.src+z*plane];
+                match terms.as_slice() {
+                    []=>invalid |= Self::rows(grid,a,b,dt,[]),
+                    [t]=>invalid |= Self::rows(grid,a,b,dt,[(input(t),t)]),
+                    [t,u]=>invalid |= Self::rows(grid,a,b,dt,[(input(t),t),(input(u),u)]),
+                    _=>unreachable!()
+                }
+                continue;
+            }
             for k in 0..z {
                 for j in 0..y {
                     let base = start + k * plane + j * x;
@@ -234,27 +260,66 @@ impl Dense {
                         base - plane
                     });
                     let out = &mut b[base..base + x];
-                    let lap = |i:usize,h:f64|grid.factor*(h+(l[i]+r[i])+(u[i]+v[i])-6.*p[i]);
-                    out[0]=lap(0,p[1]+p[1]);
-                    for i in 1..x-1 {out[i]=lap(i,p[i-1]+p[i+1])}
-                    out[x-1]=lap(x-1,p[x-2]+p[x-2]);
+                    let lap = |i: usize, h: f64| {
+                        grid.factor * (h + (l[i] + r[i]) + (u[i] + v[i]) - 6. * p[i])
+                    };
+                    out[0] = lap(0, p[1] + p[1]);
+                    for i in 1..x - 1 {
+                        out[i] = lap(i, p[i - 1] + p[i + 1])
+                    }
+                    out[x - 1] = lap(x - 1, p[x - 2] + p[x - 2]);
                 }
             }
-            let target=&mut b[start..start+z*plane];
+            let target = &mut b[start..start + z * plane];
             for t in terms {
-                let src=&a[t.src..t.src+target.len()];
-                for (d,&v) in target.iter_mut().zip(src) {
-                    let rate=v*t.k;
-                    invalid |= !t.reversible & (rate<0.);
-                    *d+=rate*t.scale;
+                let src = &a[t.src..t.src + target.len()];
+                for (d, &v) in target.iter_mut().zip(src) {
+                    let rate = v * t.k;
+                    invalid |= !t.reversible & (rate < 0.);
+                    *d += rate * t.scale;
                 }
             }
-            for (d,&v) in target.iter_mut().zip(&a[start..]) {
-                *d=v+dt* *d;
-                invalid |= !d.is_finite() | (*d<0.);
+            for (d, &v) in target.iter_mut().zip(&a[start..]) {
+                *d = v + dt * *d;
+                invalid |= !d.is_finite() | (*d < 0.);
             }
         }
         (!invalid).then_some(())
+    }
+    fn rows<const N:usize>(grid:&Grid,a:&[f64],b:&mut[f64],dt:f64,inputs:[(&[f64],&Linear);N])->bool{
+        let [z,y,x]=grid.dims;
+        let plane=x*y;
+        let start=grid.offset;
+        let mut invalid=false;
+        for k in 0..z {
+            for j in 0..y {
+                let pos=k*plane+j*x;
+                let base=start+pos;
+                let row=|idx:usize| &a[idx..idx+x];
+                let p=row(base);
+                let l=row(if j==0{base+x}else{base-x});
+                let r=row(if j+1==y{base-x}else{base+x});
+                let u=row(if k==0{base+plane}else{base-plane});
+                let v=row(if k+1==z{base-plane}else{base+plane});
+                let src=inputs.map(|(field,t)|(&field[pos..pos+x],t));
+                let out=&mut b[base..base+x];
+                let mut update=|i:usize,h:f64|{
+                    let mut d=grid.factor*(h+(l[i]+r[i])+(u[i]+v[i])-6.*p[i]);
+                    for (field,t) in &src {
+                        let rate=field[i]*t.k;
+                        invalid |= !t.reversible & (rate<0.);
+                        d+=rate*t.scale;
+                    }
+                    let next=p[i]+dt*d;
+                    invalid |= !(next>=0.) | (next>f64::MAX);
+                    next
+                };
+                out[0]=update(0,p[1]+p[1]);
+                for i in 1..x-1{out[i]=update(i,p[i-1]+p[i+1]);}
+                out[x-1]=update(x-1,p[x-2]+p[x-2]);
+            }
+        }
+        invalid
     }
     fn compile(p: &Spatial) -> Option<Self> {
         if p.grids.is_empty() || p.grids.len() != p.lengths.len() || !p.edges.is_empty() {
@@ -418,12 +483,14 @@ impl Dense {
                         let load = |idx: usize| _mm256_loadu_pd(a.as_ptr().add(idx));
                         let center = load(base + i);
                         let left = load(base + i - 1);
-                        let right = if i+4 == x {
+                        let right = if i + 4 == x {
                             // The last lane reflects to column x-2.
-                            let ptr=a.as_ptr().add(base+i+1);
-                            let partial=_mm256_maskload_pd(ptr,_mm256_set_epi64x(0,-1,-1,-1));
-                            _mm256_blend_pd::<8>(partial,left)
-                        } else {load(base+i+1)};
+                            let ptr = a.as_ptr().add(base + i + 1);
+                            let partial = _mm256_maskload_pd(ptr, _mm256_set_epi64x(0, -1, -1, -1));
+                            _mm256_blend_pd::<8>(partial, left)
+                        } else {
+                            load(base + i + 1)
+                        };
                         let h = _mm256_add_pd(left, right);
                         let s = _mm256_add_pd(
                             _mm256_add_pd(h, _mm256_add_pd(load(l + i), load(r + i))),
@@ -436,14 +503,18 @@ impl Dense {
                         for t in terms {
                             let rate = _mm256_mul_pd(load(t.src + pos + i), _mm256_set1_pd(t.k));
                             if !t.reversible {
-                                bad |= _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_LT_OQ>(rate, _mm256_setzero_pd()));
+                                bad |= _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_LT_OQ>(
+                                    rate,
+                                    _mm256_setzero_pd(),
+                                ));
                             }
                             d = _mm256_add_pd(d, _mm256_mul_pd(_mm256_set1_pd(t.scale), rate));
                         }
                         let next = _mm256_add_pd(center, _mm256_mul_pd(time, d));
                         bad |= _mm256_movemask_pd(_mm256_or_pd(
-                            _mm256_cmp_pd::<_CMP_NGE_UQ>(next,_mm256_setzero_pd()),
-                            _mm256_cmp_pd::<_CMP_GT_OQ>(next,_mm256_set1_pd(f64::MAX))));
+                            _mm256_cmp_pd::<_CMP_NGE_UQ>(next, _mm256_setzero_pd()),
+                            _mm256_cmp_pd::<_CMP_GT_OQ>(next, _mm256_set1_pd(f64::MAX)),
+                        ));
                         _mm256_storeu_pd(out.as_mut_ptr().add(base + i), next);
                         i += 4;
                     }
@@ -575,7 +646,8 @@ impl Spatial {
             ensure!(!list.is_empty(), "empty interface");
             faces.insert(k.clone(), list);
         }
-        let mut plan = Self { backend:m.backend.resolve()?,
+        let mut plan = Self {
+            backend: m.backend.resolve()?,
             scratch: Default::default(),
             dense: None,
             initial: vec![],
@@ -764,15 +836,15 @@ impl Spatial {
         Ok(plan)
     }
     fn advance(&self, a: &[f64], b: &mut [f64], dt: f64) -> Option<()> {
-        if let Some(d)=&self.dense {
+        if let Some(d) = &self.dense {
             // resolve() checked CPU/OS support at construction, before caching.
             return match self.backend {
-                #[cfg(target_arch="x86_64")]
-                Backend::Avx512=>unsafe {d.step(self,a,b,dt)},
-                #[cfg(target_arch="x86_64")]
-                Backend::Avx2=>unsafe {d.step256(self,a,b,dt)},
-                _=>d.portable(self,a,b,dt)
-            }
+                #[cfg(target_arch = "x86_64")]
+                Backend::Avx512 => unsafe { d.step(self, a, b, dt) },
+                #[cfg(target_arch = "x86_64")]
+                Backend::Avx2 => unsafe { d.step256(self, a, b, dt) },
+                _ => d.portable(self, a, b, dt),
+            };
         }
         b.fill(0.);
         for grid in &self.grids {
@@ -1054,15 +1126,15 @@ mod tests {
             assert!(p.dense.is_some());
             let mut a = vec![0.; n];
             let mut b = a.clone();
-            let dense=p.dense.take();
-            p.advance(&p.initial,&mut b,0.01).unwrap();
-            p.dense=dense;
-            for mode in [Backend::Portable,Backend::Avx2,Backend::Avx512] {
-                if let Ok(selected)=mode.resolve(){
-                    p.backend=selected;
+            let dense = p.dense.take();
+            p.advance(&p.initial, &mut b, 0.01).unwrap();
+            p.dense = dense;
+            for mode in [Backend::Portable, Backend::Avx2, Backend::Avx512] {
+                if let Ok(selected) = mode.resolve() {
+                    p.backend = selected;
                     a.fill(f64::NAN);
-                    p.advance(&p.initial,&mut a,0.01).unwrap();
-                    assert_eq!(a,b,"width {x} backend {mode:?}");
+                    p.advance(&p.initial, &mut a, 0.01).unwrap();
+                    assert_eq!(a, b, "width {x} backend {mode:?}");
                 }
             }
         }
@@ -1104,18 +1176,22 @@ mod tests {
     }
 
     #[test]
-    fn explicit_backend(){
-        for name in ["portable","avx2","avx512","auto"]{
-            let mut v=sample();v["backend"]=json!(name);
-            let m:Model=serde_json::from_value(v).unwrap();
-            let mode=m.backend;
-            let plan=Spatial::build(m);
-            if let Ok(expected)=mode.resolve(){
-                assert_eq!(plan.unwrap().backend,expected);
+    fn explicit_backend() {
+        for name in ["portable", "avx2", "avx512", "auto"] {
+            let mut v = sample();
+            v["backend"] = json!(name);
+            let m: Model = serde_json::from_value(v).unwrap();
+            let mode = m.backend;
+            let plan = Spatial::build(m);
+            if let Ok(expected) = mode.resolve() {
+                assert_eq!(plan.unwrap().backend, expected);
                 eprintln!("{name} available");
-            }else{assert!(plan.is_err())}
+            } else {
+                assert!(plan.is_err())
+            }
         }
-        let mut v=sample();v["backend"]=json!("unknown");
+        let mut v = sample();
+        v["backend"] = json!("unknown");
         assert!(serde_json::from_value::<Model>(v).is_err());
     }
 }
