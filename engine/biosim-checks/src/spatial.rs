@@ -1,4 +1,5 @@
 //! Numerical spatial replay. The exact predicate API remains separate.
+pub mod worker;
 use anyhow::{bail, ensure, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap as Map;
