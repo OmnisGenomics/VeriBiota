@@ -1,0 +1,5 @@
+# Shape experiment and confirmation
+
+The first run compared tile depths, vector boundary handling and alignment. Its frozen rule retained the existing kernel for the cube and missed Windows p95. The confirmation fixes the candidate to edge10 before all measurements. The primary benchmark is three-field branching on the 32 cubed grid. The one-field control is reported separately. Two prospective holdouts are 16 by 64 by 32 and 32 by 64 by 16. All grids have exactly 32768 sites. No calibration or post hoc per-grid switching.
+
+The four raw columns are off, duplicate control, stock AVX2 and the fixed candidate. Execution order uses IDs 0, 1, 2 and 10 respectively. Selected kernel ID 8 means edge10. Each of 27 cycles balances order and adjacency, with ten jobs per platform. Compare paired wall times against off using unrounded median under 5 percent and p95 under 10 percent. Require every clean and injected verdict plus agreement with the original reference. This is a test-only implementation for synthetic cases.

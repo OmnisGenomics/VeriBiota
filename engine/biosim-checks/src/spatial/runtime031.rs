@@ -407,10 +407,10 @@ fn qualify(){
     let mut output=BufWriter::new(File::create(format!("part-{shard}.jsonl")).unwrap());
     let mut shapes=[
         [32usize,32,32],[64,32,16],[64,16,32],[32,16,64],[16,32,64],[16,16,128],
-        [32,32,31],[32,32,33],[32,32,36],[32,55,111]
+        [16,64,32],[32,64,16]
     ];
     // Rotate runner order to spread host drift across shapes.
-    shapes.rotate_left(shard as usize%10);
+    shapes.rotate_left(shard as usize%8);
     for shape in shapes {
         for f in [1usize,3] {
             if f==1 && shape!=[32,32,32] {continue;}
@@ -431,43 +431,42 @@ fn qualify(){
             }).collect();
             drop(model);
             // Frozen before scoring. Never choose from timing results.
-            let selected=if n<=65536 && shape[2]<=40 {2}
-                else if shape[2]%4==0 {6} else {3};
+            let selected=8;
             let mut case=Case{shape,fields:f,n,initial,state:vec![0.;f*n],tmp:vec![0.;f*n],end:vec![0.;f*n],
                 history:vec![0.;33*n*f],trials,pin,selected};
             case.run(0,None);
             let reference=case.history.clone();
             let bytes=unsafe{std::slice::from_raw_parts(reference.as_ptr().cast::<u8>(),reference.len()*8)};
             let digest=format!("{:x}",Sha256::digest(bytes));
-            let mut seed=31001+shard*101+n as u64+f as u64;
+            let mut seed=31101+shard*101+n as u64+f as u64;
             let mut shuffle=|x:&mut [usize]|{
                 for i in (1..x.len()).rev(){
                     seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                     x.swap(i,(seed>>32) as usize%(i+1));
                 }
             };
-            for mode in 2..12 {
+            for mode in [2usize,10] {
                 for j in 0..f {
                     for (frame,site) in [(0,0),(0,n-1),(16,n-1),(16,n/2),(32,shape[2]-1),(32,n-1)] {
                         case.run(mode,Some((j*33+frame,site)));
                     }
                 }
             }
-            for mode in 0..12 {
+            for mode in [0usize,1,2,10] {
                 case.run(mode,None);
                 assert!(case.history==reference);
             }
-            for cycle in 0..9 {
-                let mut modes=[0,1,2,3,4,5,6,7,8,9,10,11];shuffle(&mut modes);
-                let mut orders=[0,1,2,3,4,5,6,7,8,9,10,11];shuffle(&mut orders);
+            for cycle in 0..27 {
+                let mut modes=[0,1,2,10];shuffle(&mut modes);
+                let mut orders=[0,1,2,3];shuffle(&mut orders);
                 for order in orders {
-                    let seq=[0usize,1,11,2,10,3,9,4,8,5,7,6].map(|v|modes[(v+order)%12]);
+                    let seq=[0usize,1,3,2].map(|v|modes[(v+order)%4]);
                     let mut row=[[0u64;5];12];
                     for id in seq {
                         row[id]=case.run(id,None);
                         assert!(case.history==reference);
                     }
-                    writeln!(output,"{}",json!([shard,shape,f,backend,digest,cycle,seq,row,all,selected])).unwrap();
+                    writeln!(output,"{}",json!([shard,shape,f,backend,digest,cycle,seq,[row[0],row[1],row[2],row[10]],all,selected])).unwrap();
                 }
             }
             output.flush().unwrap();
