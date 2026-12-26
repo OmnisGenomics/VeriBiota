@@ -141,18 +141,20 @@ struct Face {
     axis: usize,
 }
 struct Law {
+    // Consecutive sites sharing the same local expression and coefficients.
+    span: usize,
     ops: Vec<Op>,
     outputs: Vec<(usize, f64)>,
     reversible: bool,
 }
 impl Law {
-    fn apply(&self, a: &[f64], b: &mut [f64]) -> Option<()> {
+    fn apply(&self, site: usize, a: &[f64], b: &mut [f64]) -> Option<()> {
         let mut stack = [0.; 32];
         let mut n = 0;
         for op in &self.ops {
             match *op {
                 Op::Read(i) => {
-                    stack[n] = a[i];
+                    stack[n] = a[i + site];
                     n += 1;
                 }
                 Op::Const(v) => {
@@ -182,7 +184,7 @@ impl Law {
             return None;
         }
         for &(i, c) in &self.outputs {
-            b[i] += c * v
+            b[i + site] += c * v
         }
         Some(())
     }
@@ -306,12 +308,21 @@ impl Dense {
             .iter()
             .enumerate()
             .any(|(i, g)| g.offset != i * n || g.dims != p.grids[0].dims)
-            || p.laws.len() % n != 0
+
         {
             return None;
         }
         let mut terms = vec![vec![]; p.grids.len()];
-        for block in p.laws.chunks_exact(n) {
+        let mut rest = p.laws.as_slice();
+        while let Some(head) = rest.first() {
+            // A shared law already guarantees identical offsets and coefficients.
+            // Expanded fields still need a complete, uniform block.
+            let len = if head.span == n { 1 } else { n };
+            let block = rest.get(..len)?;
+            if len > 1 && block.iter().any(|law| law.span != 1) {
+                return None;
+            }
+            rest = &rest[len..];
             let parse = |law: &Law, i: usize| -> Option<Vec<Linear>> {
                 let (src, k) = match law.ops.as_slice() {
                     [Op::Read(j), Op::Const(k), Op::Mul] | [Op::Const(k), Op::Read(j), Op::Mul]
@@ -775,6 +786,7 @@ impl Spatial {
             }
         }
         let mut work = plan.initial.len();
+        let uniform = m.labels.iter().all(|&l| l == m.labels[0]);
         for r in &m.reactions {
             ensure!(r.formula.len() <= 4096 && !r.changes.is_empty(), "reaction");
             let mut parser = Parser {
@@ -807,7 +819,13 @@ impl Spatial {
             };
             work += count * (parser.ops.len() + r.changes.len() + 4);
             ensure!(work <= 6_000_000, "plan budget");
-            for i in 0..count {
+            // A uniform volume has no inactive sites or face-dependent offsets.
+            // Preserve the original logical work budget even when sharing storage.
+            let shared = uniform && label.is_some() && parser.names.iter().all(|name| {
+                !matches!(m.parameters.get(name), Some(Values::Field(_)))
+            });
+            let span = if shared { count } else { 1 };
+            for i in (0..count).step_by(span) {
                 if label.is_some_and(|&l| m.labels[i] != l) {
                     continue;
                 }
@@ -849,6 +867,7 @@ impl Spatial {
                     outputs.push((j, w * c as f64))
                 }
                 plan.laws.push(Law {
+                    span,
                     ops,
                     outputs,
                     reversible: r.reversible,
@@ -944,17 +963,19 @@ impl Spatial {
             b[j] -= y * diff
         }
         for law in &self.laws {
-            match law.ops.as_slice() {
-                [Op::Read(i), Op::Const(k), Op::Mul] | [Op::Const(k), Op::Read(i), Op::Mul] => {
-                    let rate = a[*i] * k;
-                    if !rate.is_finite() || (!law.reversible && rate < 0.) {
-                        return None;
+            for site in 0..law.span {
+                match law.ops.as_slice() {
+                    [Op::Read(i), Op::Const(k), Op::Mul] | [Op::Const(k), Op::Read(i), Op::Mul] => {
+                        let rate = a[*i + site] * k;
+                        if !rate.is_finite() || (!law.reversible && rate < 0.) {
+                            return None;
+                        }
+                        for &(j, c) in &law.outputs {
+                            b[j + site] += c * rate
+                        }
                     }
-                    for &(j, c) in &law.outputs {
-                        b[j] += c * rate
-                    }
+                    _ => law.apply(site, a, b)?,
                 }
-                _ => law.apply(a, b)?,
             }
         }
         for (x, &v) in b.iter_mut().zip(a) {
@@ -1281,6 +1302,23 @@ mod tests {
     }
 
     #[test]
+    fn shared_nonlinear_matches_expanded_field() {
+        let mut v = sample();
+        v["species"][0]["initial"] = json!([0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8]);
+        let build = |model| Spatial::build(serde_json::from_value(model).unwrap()).unwrap();
+        let shared = build(v.clone());
+        assert_eq!(shared.laws.len(), 1);
+        assert_eq!(shared.laws[0].span, 8);
+        v["parameters"]["k"] = json!([0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5]);
+        let expanded = build(v);
+        assert_eq!(expanded.laws.len(), 8);
+        let mut a = vec![0.; 8];
+        let mut b = a.clone();
+        shared.advance(&shared.initial, &mut a, 0.01).unwrap();
+        expanded.advance(&expanded.initial, &mut b, 0.01).unwrap();
+        assert_eq!(a, b);
+    }
+    #[test]
     fn dense_multiple_species_and_fallback() {
         let mut v = sample();
         let n = 68;
@@ -1298,6 +1336,7 @@ mod tests {
         let build = |model| Spatial::build(serde_json::from_value(model).unwrap()).unwrap();
         let mut p = build(v.clone());
         assert!(p.dense.is_some());
+        assert_eq!(p.laws.len(), 2);
         let mut actual = vec![0.; 2 * n];
         let mut expected = actual.clone();
         p.advance(&p.initial, &mut actual, 0.01).unwrap();
