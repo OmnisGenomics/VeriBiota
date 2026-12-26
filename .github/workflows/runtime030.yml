@@ -1,0 +1,69 @@
+name: Public runtime 030
+on:
+  push:
+    branches: [perf/veribiota-030]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python ../../tests/audit030/build.py
+        working-directory: engine/biosim-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/runtime030
+            engine/biosim-checks/runtime030.exe
+          if-no-files-found: error
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+      - if: runner.os == 'Linux'
+        run: chmod +x runtime030 && SHARD=${{ matrix.shard }} ./runtime030 --ignored --exact spatial::runtime030::qualify --nocapture
+      - if: runner.os == 'Windows'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ./runtime030.exe --ignored --exact spatial::runtime030::qualify --nocapture
+      - if: runner.os == 'Linux'
+        run: |
+          echo "PMU devices" > counters.txt
+          ls /sys/bus/event_source/devices >> counters.txt 2>&1 || true
+          if command -v perf && perf stat -e cycles,instructions,cache-references,cache-misses true 2>> counters.txt; then
+            for mode in 2 4 5 6 7; do
+              echo "Mode $mode" >> counters.txt
+              PROFILE_MODE=$mode SHARD=0 perf stat -e cycles,instructions,cache-references,cache-misses ./runtime030 --ignored --exact spatial::runtime030::qualify 2>> counters.txt || echo "counter run failed" >> counters.txt
+            done
+          else
+            echo "perf unavailable or denied" >> counters.txt
+          fi
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Counter -ListSet * -ErrorAction SilentlyContinue | ForEach-Object { $_.Paths } | Where-Object { $_ -match 'Cache Miss|Memory Bandwidth|DRAM Bandwidth|Last Level Cache' } | Out-File counters.txt
+          if (Get-Command xperf -ErrorAction SilentlyContinue) { xperf -pmcsources | Out-File counters.txt -Append }
+          "Counter inventory complete" | Out-File counters.txt -Append
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.shard }}
+          path: |
+            part-*.jsonl
+            counters.txt
+          if-no-files-found: error
