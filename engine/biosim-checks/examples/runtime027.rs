@@ -128,7 +128,7 @@ fn main(){
         for f in [1usize,3] {
             let n=shape.iter().product::<usize>();
             let initial:Vec<f64>=(0..n*f).map(|j|0.25+((j*7919+123)%4096) as f64/4096.).collect();
-            let species:Vec<_>=(0..f).map(|j|json!({"domain":"v","name":["a","b","c"][j],"diffusion":0.25,"initial":&initial[j*n..j*n+n]})).collect();
+            let species:Vec<_>=(0..f).map(|j|json!({"domain":"v","name":(["a","b","c"][j]),"diffusion":0.25,"initial":&initial[j*n..j*n+n]})).collect();
             let mut model=json!({"version":1,"shape":shape,"spacing":[1,1,1],"endpoint":true,
                 "labels":vec![1;n],"volumes":{"v":1},"interfaces":{},"species":species,
                 "parameters":{"p":0.5,"q":0.25},"times":(0..33).map(|x|x as f64/256.).collect::<Vec<_>>(),
