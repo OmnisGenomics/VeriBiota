@@ -1,0 +1,34 @@
+name: Audit VERIBIOTA-040
+on:
+  push:
+    branches: [perf/veribiota-040-evidence]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir evidence
+          cp tests/audit040/{collect.py,report.py,METHODS.md} evidence/
+          cp engine/biosim-checks/src/spatial/runtime040.rs evidence/
+          cd evidence
+          python -m py_compile report.py
+          python -u collect.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          cd evidence
+          python -u report.py
+          tee -a "$GITHUB_STEP_SUMMARY" < RESULTS.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VERIBIOTA-040
+          path: evidence/
+          if-no-files-found: error
+          compression-level: 6
