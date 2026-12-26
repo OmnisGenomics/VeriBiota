@@ -4,6 +4,9 @@ use super::{Spatial,Op,Law,Backend};
 use anyhow::{ensure,Result};
 use std::arch::x86_64::*;
 
+mod compiled;
+use compiled::Tape;
+
 enum Instruction {
     Read(usize),
     Constant(f64),
@@ -67,11 +70,12 @@ impl Rate {
 
 struct Kernel {
     dims:[usize;3], factors:Vec<f64>, rates:Vec<Rate>,
+    compiled:Option<Vec<Tape>>, slots:Vec<[f64;64]>,
     state:Vec<f64>, ring:Vec<f64>, next:Vec<f64>,
 }
 
 impl Kernel {
-    fn compile(p:&Spatial)->Option<Self>{
+    fn compile(p:&Spatial, optimize:bool)->Option<Self>{
         if !is_x86_feature_detected!("avx2") || p.backend==Backend::Portable ||
             p.grids.is_empty() || p.grids.len()!=p.lengths.len() || !p.edges.is_empty()
             || !p.inactive.is_empty() || p.tile!=0 || p.reference.is_some(){return None;}
@@ -86,7 +90,11 @@ impl Kernel {
             rates.push(Rate::lower(rest.get(..size)?,n)?);
             rest=&rest[size..];
         }
-        Some(Self{dims,rates,factors:p.grids.iter().map(|g|g.factor).collect(),
+        let compiled=if optimize && dims[1]*dims[2]>=64 {
+            Some(rates.iter().map(Tape::build).collect::<Option<Vec<_>>>()?)
+        }else{None};
+        let slots=if compiled.is_some(){vec![[0.;64];32]}else{Vec::new()};
+        Some(Self{compiled,slots,dims,rates,factors:p.grids.iter().map(|g|g.factor).collect(),
             state:p.initial.clone(),ring:vec![0.;10*dims[1]*dims[2]*p.grids.len()],
             next:vec![0.;p.initial.len()]})
     }
@@ -104,11 +112,11 @@ impl Kernel {
                     // intermediate retains both neighbors of every second stage.
                     unsafe {
                         for k in filled..limit {
-                            plane(&self.state,&mut self.ring,None,self.dims,k,z,10,h,&self.factors,&self.rates)?;
+                            plane(&self.state,&mut self.ring,None,self.dims,k,z,10,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
                         }
                         filled=limit;
                         for k in start..stop {
-                            plane(&self.ring,&mut self.next,Some(&self.state),self.dims,k,10,z,h,&self.factors,&self.rates)?;
+                            plane(&self.ring,&mut self.next,Some(&self.state),self.dims,k,10,z,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
                         }
                     }
                 }
@@ -132,8 +140,22 @@ impl EdgeReplay {
         Ok(Self::new(Spatial::build(model)?))
     }
     pub(super) fn new(plan:Spatial)->Self{
-        let kernel=Kernel::compile(&plan);
+        let kernel=Kernel::compile(&plan,false);
         Self{plan,kernel}
+    }
+    /// Opt in to the blocked expression compiler. Small planes use Edge32.
+    pub fn from_json_compiled(data:&[u8])->Result<Self>{
+        ensure!(!data.is_empty() && data.len()<=64*1024*1024,"model size");
+        let model:super::Model=serde_json::from_slice(data)?;
+        ensure!(!model.cache_reference,"live replay requires cache_reference=false");
+        Ok(Self::compiled(Spatial::build(model)?))
+    }
+    pub(super) fn compiled(plan:Spatial)->Self{
+        let kernel=Kernel::compile(&plan,true);
+        Self{plan,kernel}
+    }
+    pub fn uses_compiler(&self)->bool{
+        self.kernel.as_ref().is_some_and(|k|k.compiled.is_some())
     }
     #[cfg(test)]
     pub(super) fn original(&self)->&Spatial{&self.plan}
@@ -177,7 +199,7 @@ fn read_block(values:&[f64],len:usize)->Block{
 }
 #[target_feature(enable="avx2")]
 unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
-    [z,y,x]:[usize;3],k:usize,input:usize,output:usize,h:f64,factors:&[f64],rates:&[Rate])->Option<()>{
+    [z,y,x]:[usize;3],k:usize,input:usize,output:usize,h:f64,factors:&[f64],rates:&[Rate],tapes:Option<&[Tape]>,slots:&mut [[f64;64]])->Option<()>{
     let size=x*y;
     let pos=(k%input)*size;
     let dst=(k%output)*size;
@@ -194,10 +216,12 @@ unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
             let v=origin+(down%input)*size+row*x;
             let target=j*output*size+dst+row*x;
             let mut i=0;
-            if x%4==0 {
+            if x%4==0 || (tapes.is_some() && x>=4) {
                 // Loads span exactly four columns. Permute the boundary
                 // neighbor instead of touching storage outside the row.
                 while i<x {
+                    // Overwrite the shared lanes with identical derivatives.
+                    i=i.min(x-4);
                     let load=|offset:usize|_mm256_loadu_pd(a.as_ptr().add(offset+i));
                     let center=load(b);
                     let left=if i==0 {_mm256_permute4x64_pd::<0b10_01_00_01>(center)}else{load(b-1)};
@@ -216,6 +240,11 @@ unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
             }
         }
     }
+    if let Some(tapes)=tapes {
+        for (rate,tape) in rates.iter().zip(tapes) {
+            tape.apply(rate,a,out,size,pos,dst,k,input,output,slots)?;
+        }
+    }else{
     let mut stack=[[0.;LANES];32];
     for rate in rates {
         for offset in (0..size).step_by(LANES){
@@ -256,6 +285,7 @@ unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
                 for (d,&v) in out[start..start+len].iter_mut().zip(&stack[0]){*d+=c*v;}
             }
         }
+    }
     }
     let mut bad=false;
     for j in 0..factors.len() {
@@ -308,6 +338,30 @@ mod tests {
         assert_eq!(r.verify(&[&history]),Some(false));
         history[last]=f64::NAN;
         assert_eq!(r.verify(&[&history]),Some(false));
+    }
+    #[test]
+    fn compiled_differential(){
+        for i in 1..=32 {
+            for expr in [format!("k*(a^{}+q)/(q+a)-k*q*q/(q+a)",i), "k".into(), "a".into(), "q".into()] {
+                let mut v=sample(i+2,&expr);
+                let n=13*32*(i+2);
+                v["shape"][1]=json!(32);
+                v["labels"]=json!(vec![1;n]);
+                v["species"][0]["initial"]=json!((0..n).map(|j|0.3+(j%7) as f64/20.).collect::<Vec<_>>());
+                v["parameters"]["k"]=json!((0..n).map(|j|0.1+(j%13) as f64/128.).collect::<Vec<_>>());
+                let mut r=EdgeReplay::from_json_compiled(&serde_json::to_vec(&v).unwrap()).unwrap();
+                assert_eq!(r.uses_compiler(),is_x86_feature_detected!("avx2"));
+                let mut history=Vec::new();
+                assert_eq!(r.plan.drive(|_,state|{ history.extend_from_slice(state);true }),Some(true));
+                assert_eq!(r.verify(&[&history]),Some(true));
+                history[n+63]=f64::INFINITY;
+                assert_eq!(r.verify(&[&history]),Some(false));
+            }
+        }
+        for expr in ["k/(a-a)","(a-a)-k","k/((a-a)/(a-a))","k/((a*q)^32)^32"] {
+            let mut r=EdgeReplay::from_json_compiled(&serde_json::to_vec(&sample(23,expr)).unwrap()).unwrap();
+            assert_eq!(r.drive(|_,_|true),None);
+        }
     }
     #[test]
     fn powers_and_partial_blocks(){
