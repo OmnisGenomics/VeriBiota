@@ -12,7 +12,7 @@ for f in ('replay.py','render_check.py','report.html.in','plan.md','README.md'):
     shutil.copyfile(Path(__file__).with_name(f),root/f)
 
 def api(s):
-    return subprocess.check_output(['gh','api','repos/OmnisGenomics/VeriBiota/'+s])
+    return subprocess.check_output(['gh','api','repos/OmnisGenomics/VeriBiota/'+s]+(['--allow-escape-sequences'] if s.endswith('/logs') else []))
 def save(path,data):
     path.write_text(json.dumps(data,indent=2)+'\n')
 
@@ -38,7 +38,7 @@ def capture(i):
         return {k:a[k] for k in ['id','name','digest','size_in_bytes','workflow_run']}
     def log(j):
         lines=api(f"actions/jobs/{j['id']}/logs").decode('utf-8','replace').splitlines()
-        lines=[s for s in lines if re.search(r'Z (VB055 |PROBE057 |ORACLE |PROBE SOURCE |RATIONAL |FROZEN |test result: )',s)]
+        lines=[s for s in lines if s.isprintable() and re.search(r'Z (VB055 |PROBE057 |ORACLE |PROBE SOURCE |RATIONAL |FROZEN |test result: )',s)]
         assert lines
         return dict(name=j['name'],id=j['id'],conclusion=j['conclusion'],lines=lines)
     with ThreadPoolExecutor(5) as pool:
