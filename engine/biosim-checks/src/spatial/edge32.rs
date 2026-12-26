@@ -169,6 +169,19 @@ impl EdgeReplay {
         for tape in tapes { tape.use_ordered_powers(); }
         Ok(())
     }
+    /// Ordered v1 with common subexpression reuse inside each rate.
+    pub fn from_json_shared_v1(data:&[u8])->Result<Self>{
+        let mut replay=Self::from_json_ordered_v1(data)?;
+        replay.share_terms();
+        Ok(replay)
+    }
+    pub(super) fn share_terms(&mut self) {
+        if let Some(kernel)=&mut self.kernel {
+            if let Some(tapes)=&mut kernel.compiled {
+                for (rate,tape) in kernel.rates.iter().zip(tapes) {tape.share(rate);}
+            }
+        }
+    }
     pub fn uses_compiler(&self)->bool{
         self.kernel.as_ref().is_some_and(|k|k.compiled.is_some())
     }

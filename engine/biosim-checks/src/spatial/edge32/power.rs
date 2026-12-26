@@ -75,6 +75,7 @@ mod tests {
                 let rate=Rate { program, changes:vec![(0,1.)], reversible:true };
                 let mut t=Tape::build(&rate).unwrap();
                 t.use_ordered_powers();
+                t.share(&rate);
                 (rate,t)
             };
             let (rate,tape)=tape_for(vec![Read(0),Power(p)]);
