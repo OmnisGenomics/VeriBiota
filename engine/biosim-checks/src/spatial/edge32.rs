@@ -392,6 +392,28 @@ mod tests {
         assert_eq!(r.verify(&[&history]),Some(false));
     }
     #[test]
+    fn single_store_volume_crossover() {
+        if !is_x86_feature_detected!("avx2"){return;}
+        for width in [22,23,32,103,104,105,129] {
+            let mut model=sample(width,"k*(q*a)^5/(q+(q*a)^5)");
+            model["reactions"].as_array_mut().unwrap().push(json!({
+                "domain":"v","formula":"q*a","changes":{"a":1},"reversible":false
+            }));
+            let data=serde_json::to_vec(&model).unwrap();
+            let mut replay=EdgeReplay::from_json_shared_v1(&data).unwrap();
+            assert_eq!(replay.kernel.as_ref().unwrap().bulk,width*39<=4096);
+            let mut ws=replay.workspace050().unwrap();
+            let mut reference=Vec::new();
+            assert_eq!(replay.drive(|_,s|{reference.extend(s.iter().map(|v|v.to_bits()));true}),Some(true));
+            for _ in 0..2 {
+                let mut got=Vec::new();
+                assert_eq!(replay.drive051(&mut ws,|_,s|{got.extend(s.iter().map(|v|v.to_bits()));true}),Some(true));
+                assert_eq!(got,reference);
+            }
+            assert_eq!(replay.drive051(&mut ws,|i,_|i==0),Some(false));
+        }
+    }
+    #[test]
     fn whole_volume_matches_plane_replay(){
         if !is_x86_feature_detected!("avx2"){return;}
         for width in [23,29,104,105,129] {

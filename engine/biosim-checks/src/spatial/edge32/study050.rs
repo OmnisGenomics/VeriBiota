@@ -68,6 +68,7 @@ unsafe fn field<const COUNT:usize,const SECOND:bool>(
 }
 
 pub(in super::super) struct Workspace {
+    volume:Vec<f64>,
     values:Vec<f64>,
     changes:Vec<Vec<(usize,f64)>>,
 }
@@ -82,7 +83,8 @@ impl EdgeReplay {
                 if list.len()>2 {return None;}
             }
         }
-        Some(Workspace{values:vec![0.;k.rates.len()*k.dims[1]*k.dims[2]],changes})
+        let cells=if k.bulk {k.dims.iter().product::<usize>()*k.rates.len()}else{0};
+        Some(Workspace{volume:vec![0.;cells],values:vec![0.;k.rates.len()*k.dims[1]*k.dims[2]],changes})
     }
     pub(in super::super) fn drive050(&mut self,w:&mut Workspace,mut visit:impl FnMut(usize,&[f64])->bool)->Option<bool>{
         let kernel=self.kernel.as_mut()?;
@@ -150,4 +152,62 @@ fn reflected_tail_and_domain(){
             assert!(unsafe{field::<1,false>(&input,&mut out,&[],[3,3,x],1,3,3,0.125,0.25,&damaged,[(0,-1.),(0,0.)])}.is_none());
         }
     }
+}
+
+// VERIBIOTA-051. Evaluate rates for the entire volume before updating
+// any field. The only selection rule is the original shared-tape cutoff.
+impl EdgeReplay {
+    pub(in super::super) fn volume_enabled051(&self)->bool {
+        self.kernel.as_ref().is_some_and(|k|k.bulk)
+    }
+    pub(in super::super) fn drive051(
+        &mut self, w:&mut Workspace, mut visit:impl FnMut(usize,&[f64])->bool
+    )->Option<bool> {
+        if !self.kernel.as_ref()?.bulk {return self.drive050(w,visit);}
+        let k=self.kernel.as_mut()?;
+        k.state.copy_from_slice(&self.plan.initial);
+        if !visit(0,&k.state){return Some(false);}
+        let tapes=k.compiled.as_deref()?;
+        for (frame,&(steps,h)) in self.plan.steps.iter().enumerate() {
+            for _ in 0..steps {
+                volume::<false>(&k.state,&mut k.ring,&[],k.dims,h,&k.factors,&k.rates,tapes,&mut k.slots,w)?;
+                volume::<true>(&k.ring,&mut k.next,&k.state,k.dims,h,&k.factors,&k.rates,tapes,&mut k.slots,w)?;
+                std::mem::swap(&mut k.state,&mut k.next);
+            }
+            if !visit(frame+1,&k.state){return Some(false);}
+        }
+        Some(true)
+    }
+}
+
+fn volume<const SECOND:bool>(
+    a:&[f64],out:&mut[f64],old:&[f64],dims:[usize;3],h:f64,factors:&[f64],
+    rates:&[Rate],tapes:&[Tape],slots:&mut [[f64;64]],w:&mut Workspace
+)->Option<()> {
+    let [z,y,x]=dims;
+    let sites=z*y*x;
+    if rates.len()!=tapes.len() || w.volume.len()!=sites*rates.len() {return None;}
+    for ((rate,tape),dest) in rates.iter().zip(tapes).zip(w.volume.chunks_exact_mut(sites)) {
+        // Flatten only pointwise inputs. State fields and coefficient fields
+        // both start at site zero. AVX2 was checked by the compiler.
+        unsafe {tape.values050(rate,a,dest,sites,0,0,1,slots)?;}
+    }
+    for (j,&factor) in factors.iter().enumerate() {
+        let src=&a[j*sites..(j+1)*sites];
+        let dest=&mut out[j*sites..(j+1)*sites];
+        let prev=if SECOND {&old[j*sites..(j+1)*sites]}else{&[]};
+        let list=&w.changes[j];
+        let mut changes=[(0,0.);2];
+        for (ptr,&(index,c)) in changes.iter_mut().zip(list) {*ptr=(index*z,c);}
+        // The stencil still sees all three physical axes. Rate storage is
+        // reaction-major, with consecutive XY planes for each reaction.
+        macro_rules! apply {($count:literal)=>{{
+            for plane in 0..z {
+                unsafe {field::<$count,SECOND>(src,dest,prev,dims,plane,z,z,h,factor,&w.volume,changes)?;}
+                for item in &mut changes[..$count] {item.0+=1;}
+            }
+        }}}
+        match list.len() {0=>apply!(0),1=>apply!(1),2=>apply!(2),_=>return None}
+    }
+    Some(())
 }
