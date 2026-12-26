@@ -1,13 +1,17 @@
 """Fetch immutable public Actions evidence. Rerun report.py offline after collection."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import hashlib,json,subprocess,time
+import hashlib,json,re,subprocess,time
 repo='OmnisGenomics/VeriBiota'
 commit='1fa61b39ec119ddd05c2173cab97d73b4e798eb7'
 runs=[51897923493,51897923510]
 def api(route):
     for trial in range(4):
-        result=subprocess.run(['gh','api',f'repos/{repo}/actions/'+route],stdout=subprocess.PIPE,timeout=90)
+        command=['gh','api',f'repos/{repo}/actions/'+route]
+        # Capture colored test output only in memory. Never emit raw logs.
+        if route.endswith('/logs'):
+            command.append('--allow-escape-sequences')
+        result=subprocess.run(command,stdout=subprocess.PIPE,timeout=90)
         if result.returncode==0:return result.stdout
         time.sleep(4)
     raise RuntimeError(route)
@@ -19,7 +23,8 @@ def fetch(item):
 def log(item):
     name,identifier=item
     output=api(f'jobs/{identifier}/logs').decode('utf8','replace').splitlines()
-    lines=[x for x in output if any(t in x for t in ('test result:','ORACLE checked=','RATIONAL ','VB040 '))]
+    clean=[re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',x) for x in output]
+    lines=[''.join(c for c in x if c.isprintable()) for x in clean if any(t in x for t in ('test result:','ORACLE checked=','RATIONAL ','VB040 '))]
     return name,dict(id=identifier,lines=lines)
 if __name__=='__main__':
     fetch(('frozen039.zip',17892495247,'sha256:938663b04c752e4f9f98adf103a32875b7e72d89d0a7b5aecdf84cd02da6391c'))
