@@ -395,3 +395,62 @@ impl Tape {
     }
 
 }
+
+// Test-only value plane for the single-store RK2 experiment.
+#[cfg(test)]
+impl Tape {
+    #[target_feature(enable="avx2")]
+    pub(super) unsafe fn values050(&self, rate:&Rate,state:&[f64],out:&mut [f64],
+        size:usize,pos:usize,k:usize,input:usize,
+        slots:&mut [Block])->Option<()> {
+        use std::arch::x86_64::*;
+        if !self.shared || size<N {return None;}
+        let mut end=0;
+        let zero=_mm256_setzero_pd();
+        let sign=_mm256_set1_pd(-0.);
+        let max=_mm256_set1_pd(f64::MAX);
+        let mut bad=zero;
+        while end<size {
+            let stop=(end+N).min(size);
+            let start=stop-N;
+            let skip=end-start;
+            for step in &self.steps {
+                let (ready,remaining)=slots.split_at_mut(step.dst);
+                let a=self.input(step.a,rate,state,input*size,pos+start,k*size+start,ready);
+                let b=self.input(step.b,rate,state,input*size,pos+start,k*size+start,ready);
+                let d=&mut remaining[0];
+                macro_rules! binary {
+                    ($op:ident)=>{{
+                        // Block lengths are static multiples of four.
+                        for i in (0..N).step_by(4) {
+                            let x=_mm256_loadu_pd(a.as_ptr().add(i));
+                            let y=_mm256_loadu_pd(b.as_ptr().add(i));
+                            let v=$op(x,y);
+                            bad=_mm256_or_pd(bad,_mm256_cmp_pd::<_CMP_NLE_UQ>(_mm256_andnot_pd(sign,v),max));
+                            _mm256_storeu_pd(d.as_mut_ptr().add(i),v);
+                        }
+                    }}
+                }
+                match step.op {
+                    Op::Add=>binary!(_mm256_add_pd),
+                    Op::Sub=>binary!(_mm256_sub_pd),
+                    Op::Mul=>binary!(_mm256_mul_pd),
+                    Op::Div=>binary!(_mm256_div_pd),
+                    Op::Ordered(power)=>if !super::power::block(a,d,power){return None;},
+                    Op::Pow(_)=>unreachable!()
+                }
+            }
+            let values=self.input(self.result,rate,state,input*size,pos+start,k*size+start,slots);
+            if !rate.reversible {
+                for i in (0..N).step_by(4) {
+                    let v=_mm256_loadu_pd(values.as_ptr().add(i));
+                    bad=_mm256_or_pd(bad,_mm256_cmp_pd::<_CMP_LT_OQ>(v,zero));
+                }
+            }
+            out[end..stop].copy_from_slice(&values[skip..]);
+            end=stop;
+        }
+        (_mm256_movemask_pd(bad)==0).then_some(())
+    }
+
+}

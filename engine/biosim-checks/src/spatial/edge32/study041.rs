@@ -135,6 +135,7 @@ impl Kernel {
                             }
                             if bad{return None;}
                         },
+                        12=>self.next.copy_from_slice(std::hint::black_box(&self.state)),
                         _=>unreachable!()
                     }
                     std::hint::black_box(&self.next[..]);
@@ -205,7 +206,7 @@ impl EdgeReplay {
     pub(in super::super) fn drive041(&mut self,mode:usize,visit:impl FnMut(usize,&[f64])->bool)->Option<bool>{
         let k=self.kernel.as_mut()?;
         match mode {
-            3..=5=>k.probe041(&self.plan,mode,visit),
+            3..=5|12=>k.probe041(&self.plan,mode,visit),
             7=>k.run041::<8,true>(&self.plan,visit),
             8=>k.run041::<1,false>(&self.plan,visit),
             9=>k.run041::<4,false>(&self.plan,visit),

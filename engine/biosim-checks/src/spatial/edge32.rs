@@ -459,3 +459,8 @@ mod tests {
 
 #[cfg(test)]
 mod study041;
+
+#[cfg(test)]
+mod study050;
+#[cfg(test)]
+pub(super) use study050::Workspace;
