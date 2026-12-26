@@ -71,7 +71,7 @@ impl Rate {
 }
 
 struct Kernel {
-    dims:[usize;3], factors:Vec<f64>, rates:Vec<Rate>,
+    bulk:bool, dims:[usize;3], factors:Vec<f64>, rates:Vec<Rate>,
     compiled:Option<Vec<Tape>>, slots:Vec<[f64;64]>,
     state:Vec<f64>, ring:Vec<f64>, next:Vec<f64>,
 }
@@ -96,7 +96,7 @@ impl Kernel {
             Some(rates.iter().map(Tape::build).collect::<Option<Vec<_>>>()?)
         }else{None};
         let slots=if compiled.is_some(){vec![[0.;64];40]}else{Vec::new()};
-        Some(Self{compiled,slots,dims,rates,factors:p.grids.iter().map(|g|g.factor).collect(),
+        Some(Self{bulk:false,compiled,slots,dims,rates,factors:p.grids.iter().map(|g|g.factor).collect(),
             state:p.initial.clone(),ring:vec![0.;10*dims[1]*dims[2]*p.grids.len()],
             next:vec![0.;p.initial.len()]})
     }
@@ -106,6 +106,16 @@ impl Kernel {
         let z=self.dims[0];
         for (frame,&(steps,h)) in p.steps.iter().enumerate(){
             for _ in 0..steps {
+                if self.bulk {
+                    // The complete intermediate was allocated at plan time.
+                    // All planes retain their original reflecting boundaries.
+                    unsafe {
+                        plane::<true>(&self.state,&mut self.ring,None,self.dims,0,z,z,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
+                        plane::<true>(&self.ring,&mut self.next,Some(&self.state),self.dims,0,z,z,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
+                    }
+                    std::mem::swap(&mut self.state,&mut self.next);
+                    continue;
+                }
                 let mut filled=0;
                 for start in (0..z).step_by(8){
                     let stop=(start+8).min(z);
@@ -114,11 +124,11 @@ impl Kernel {
                     // intermediate retains both neighbors of every second stage.
                     unsafe {
                         for k in filled..limit {
-                            plane(&self.state,&mut self.ring,None,self.dims,k,z,10,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
+                            plane::<false>(&self.state,&mut self.ring,None,self.dims,k,z,10,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
                         }
                         filled=limit;
                         for k in start..stop {
-                            plane(&self.ring,&mut self.next,Some(&self.state),self.dims,k,10,z,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
+                            plane::<false>(&self.ring,&mut self.next,Some(&self.state),self.dims,k,10,z,h,&self.factors,&self.rates,self.compiled.as_deref(),&mut self.slots)?;
                         }
                     }
                 }
@@ -178,6 +188,12 @@ impl EdgeReplay {
     pub(super) fn share_terms(&mut self) {
         if let Some(kernel)=&mut self.kernel {
             if let Some(tapes)=&mut kernel.compiled {
+                // Bound each of the three field buffers to 32 KiB on
+                // the whole-volume route, independent of expression identity.
+                if kernel.state.len()<=4096 {
+                    kernel.ring.resize(kernel.state.len(),0.);
+                    kernel.bulk=true;
+                }
                 for (rate,tape) in kernel.rates.iter().zip(tapes) {tape.share(rate);}
             }
         }
@@ -226,9 +242,11 @@ fn read_block(values:&[f64],len:usize)->Block{
     b
 }
 #[target_feature(enable="avx2")]
-unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
+unsafe fn plane<const FULL:bool>(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
     [z,y,x]:[usize;3],k:usize,input:usize,output:usize,h:f64,factors:&[f64],rates:&[Rate],tapes:Option<&[Tape]>,slots:&mut [[f64;64]])->Option<()>{
     let size=x*y;
+    let count=if FULL {z}else{1};
+    for k in k..k+count {
     let pos=(k%input)*size;
     let dst=(k%output)*size;
     let up=if k==0 {1}else{k-1};
@@ -268,6 +286,12 @@ unsafe fn plane(a:&[f64],out:&mut[f64],original:Option<&[f64]>,
             }
         }
     }
+    }
+    // Diffusion has filled the whole destination range. Treat a full
+    // volume as one long site span for pointwise rates and RK2 only.
+    let (size,input,output)=if FULL {(size*z,1,1)}else{(size,input,output)};
+    let pos=(k%input)*size;
+    let dst=(k%output)*size;
     if let Some(tapes)=tapes {
         for (rate,tape) in rates.iter().zip(tapes) {
             tape.apply(rate,a,out,size,pos,dst,k,input,output,slots)?;
@@ -366,6 +390,22 @@ mod tests {
         assert_eq!(r.verify(&[&history]),Some(false));
         history[last]=f64::NAN;
         assert_eq!(r.verify(&[&history]),Some(false));
+    }
+    #[test]
+    fn whole_volume_matches_plane_replay(){
+        if !is_x86_feature_detected!("avx2"){return;}
+        for width in [23,29,104,105,129] {
+            let model=sample(width,"k*(q*a)^5/(q+(q*a)^5)");
+            let bytes=serde_json::to_vec(&model).unwrap();
+            let mut a=EdgeReplay::from_json_ordered_v1(&bytes).unwrap();
+            let mut b=EdgeReplay::from_json_shared_v1(&bytes).unwrap();
+            assert_eq!(b.kernel.as_ref().unwrap().bulk,width*13*3<=4096);
+            let mut expected=Vec::new();
+            assert_eq!(a.drive(|_,s|{expected.extend(s.iter().map(|v|v.to_bits()));true}),Some(true));
+            let mut actual=Vec::new();
+            assert_eq!(b.drive(|_,s|{actual.extend(s.iter().map(|v|v.to_bits()));true}),Some(true));
+            assert_eq!(actual,expected);
+        }
     }
     #[test]
     fn compiled_differential(){
