@@ -24,6 +24,9 @@ impl Tape {
         let mut steps = Vec::new();
         let mut fixed = Vec::new();
         let mut stack = Vec::new();
+        // Keep up to eight distinct powers of immutable input fields in
+        // dedicated slots. Never alias these slots with evaluation scratch.
+        let mut powers = Vec::new();
         for (i, code) in rate.program.iter().enumerate() {
             let src = match *code {
                 Read(j) => Source::State(j),
@@ -32,7 +35,6 @@ impl Tape {
                     fixed.push([x; N]);
                     Source::Fixed(fixed.len()-1)
                 }
-                Power(1) => continue,
                 _ => {
                     let b = *stack.last()?;
                     if !matches!(code, Power(_)) { stack.pop()?; }
@@ -41,7 +43,18 @@ impl Tape {
                         Add => Op::Add, Sub => Op::Sub, Mul => Op::Mul,
                         Div => Op::Div, Power(k) => Op::Pow(k), _ => unreachable!(),
                     };
-                    let dst = stack.len();
+                    let mut dst = stack.len();
+                    if let (Source::State(field), Power(k)) = (a, code) {
+                        let key = (field, *k);
+                        if let Some(index) = powers.iter().position(|p| *p == key) {
+                            stack.push(Source::Slot(32 + index));
+                            continue;
+                        }
+                        if powers.len() < 8 {
+                            dst = 32 + powers.len();
+                            powers.push(key);
+                        }
+                    }
                     steps.push(Step {op, a, b, dst});
                     Source::Slot(dst)
                 }
@@ -95,8 +108,8 @@ impl Tape {
                     Op::Sub => eval!(i, a[i]-b[i]),
                     Op::Mul => eval!(i, a[i]*b[i]),
                     Op::Div => eval!(i, a[i]/b[i]),
-                    Op::Pow(2) => eval!(i, a[i]*a[i]),
-                    Op::Pow(3) => eval!(i, (a[i]*a[i])*a[i]),
+                    // A product can round differently from runtime powi on
+                    // MSVC. Preserve the original evaluator for every power.
                     Op::Pow(power) => eval!(i, a[i].powi(power)),
                 }
             }
@@ -117,5 +130,35 @@ impl Tape {
             end = stop;
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeated_powers_preserve_native_rounding() {
+        if !is_x86_feature_detected!("avx2") { return; }
+        use Instruction::*;
+        for power in [2, 3, 5, 17, 32] {
+            let rate = Rate {
+                program: vec![Read(0), Power(power), Constant(0.25), Mul,
+                              Read(0), Power(power), Add],
+                changes: vec![(0,1.)], reversible: false,
+            };
+            let tape = Tape::build(&rate).unwrap();
+            assert_eq!(tape.steps.len(), 3);
+            let mut slots = vec![[0.; N]; 40];
+            let mut out = [0.; N];
+            for j in (0..65536).step_by(N) {
+                let input: Block = std::array::from_fn(|i| 0.03125+(i+j) as f64/30001.);
+                out.fill(0.);
+                unsafe { tape.apply(&rate, &input, &mut out, N, 0, 0, 0, 1, 1, &mut slots) }.unwrap();
+                for i in 0..N {
+                    let v = input[i].powi(std::hint::black_box(power));
+                    assert_eq!(out[i].to_bits(), (v * 0.25 + v).to_bits());
+                }
+            }
+        }
     }
 }

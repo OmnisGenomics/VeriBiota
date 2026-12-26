@@ -93,7 +93,7 @@ impl Kernel {
         let compiled=if optimize && dims[1]*dims[2]>=64 {
             Some(rates.iter().map(Tape::build).collect::<Option<Vec<_>>>()?)
         }else{None};
-        let slots=if compiled.is_some(){vec![[0.;64];32]}else{Vec::new()};
+        let slots=if compiled.is_some(){vec![[0.;64];40]}else{Vec::new()};
         Some(Self{compiled,slots,dims,rates,factors:p.grids.iter().map(|g|g.factor).collect(),
             state:p.initial.clone(),ring:vec![0.;10*dims[1]*dims[2]*p.grids.len()],
             next:vec![0.;p.initial.len()]})
