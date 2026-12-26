@@ -13,6 +13,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify frozen benchmark source
+        run: python -c "import subprocess; digest=subprocess.check_output(['git','rev-parse','HEAD:engine/biosim-checks/src/spatial/runtime055.rs'],text=True).strip(); print('FROZEN',digest); assert digest=='552d3852dca985d1407eb7704927dab566d06ad4'"
       - run: cargo test --release --locked --lib
         working-directory: engine/biosim-checks
       - run: python ../../tests/audit034/oracle.py
