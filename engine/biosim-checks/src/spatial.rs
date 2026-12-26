@@ -1487,3 +1487,6 @@ mod runtime052;
 
 #[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod runtime053;
+
+#[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
+mod runtime054;
