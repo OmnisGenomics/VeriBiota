@@ -1,0 +1,101 @@
+name: Frozen qualification and timing controls 057 A
+on:
+  push:
+    branches: [perf/veribiota-057]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check original benchmark
+        run: python -c "import subprocess; digest=subprocess.check_output(['git','rev-parse','HEAD:engine/biosim-checks/src/spatial/runtime055.rs'],text=True).strip(); print('FROZEN',digest); assert digest=='552d3852dca985d1407eb7704927dab566d06ad4'"
+      - run: cargo test --release --locked --lib
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit034/oracle.py
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::edge32::power::tests::exact_oracle --nocapture
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit055/build.py
+        working-directory: engine/biosim-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/runtime055
+            engine/biosim-checks/runtime055.exe
+            engine/biosim-checks/oracle.json
+          if-no-files-found: error
+      - if: runner.os == 'Windows'
+        name: Compile separate diagnostic
+        run: python tests/audit057/instrument.py
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: engine/biosim-checks/bracket057.exe
+          if-no-files-found: error
+  measure:
+    needs: build
+    env:
+      WAVE: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+      - if: runner.os == 'Linux'
+        run: chmod +x runtime055 && SHARD=${{ matrix.shard }} ./runtime055 --ignored --exact spatial::runtime055::qualify --nocapture
+      - if: runner.os == 'Windows'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ./runtime055.exe --ignored --exact spatial::runtime055::qualify --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.shard }}
+          path: |
+            part-*.jsonl
+            oracle.json
+          if-no-files-found: error
+
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@v4
+        with:
+          name: probe
+      - if: runner.os == 'Windows'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ./bracket057.exe --ignored --exact spatial::runtime055::bracket057 --nocapture
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-${{ matrix.shard }}
+          path: probe-*.jsonl
+          if-no-files-found: error
+
+  fixed:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe
+      - run: python tests/audit057/fixed.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixed
+          path: probe-*.jsonl
+          if-no-files-found: error
