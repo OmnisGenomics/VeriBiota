@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriBiota 057 · Windows latency</title>
+<style>
+:root{--ink:#16383a;--sub:#536b6e;--green:#006b60;--heat:#a73318;--blue:#506da4;--rule:#d5e2df}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f4;font:15px/1.5 system-ui,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+main,header>div,footer{max-width:1130px;width:94%;margin:auto}header{padding:28px 0 36px;background:#112f36;color:white;border-top:4px solid #52d6bb}
+.hrow,.row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+.hrow,.title{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}.hrow{color:#87decf}.title{color:var(--green)}
+.hold{border:1px solid #d8ab65;padding:4px 8px;color:#f7ce8b;border-radius:5px}h1{font-size:clamp(30px,4vw,48px);line-height:1.11;letter-spacing:-1.5px;margin:26px 0 12px}
+h2{font-size:24px;line-height:1.2;letter-spacing:-.6px;margin:6px 0 14px}h3{font-size:17px;margin:15px 0 8px}
+p{margin:7px 0 14px}header p{color:#c6dbdb;max-width:810px;margin:8px 0 0;font-size:16px}
+section{padding:24px;margin:20px 0;background:white;border:1px solid var(--rule);border-radius:12px}
+.note,footer{color:var(--sub);font-size:13px}footer{padding-bottom:28px}a{color:var(--green)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%;white-space:nowrap}
+td,th{border-bottom:1px solid #e1eae7;padding:9px 11px;text-align:right}th{color:var(--sub);font-size:12px}td:first-child,th:first-child{text-align:left}
+.p{color:var(--green);font-weight:650}.f{color:var(--heat);font-weight:700}
+button,select{font:inherit;color:var(--ink);background:white;cursor:pointer;border:1px solid #adbfbe;border-radius:6px;padding:6px 9px;max-width:100%}
+button:hover,select:hover{border-color:var(--green)}:focus-visible{outline:3px solid #dcae49;outline-offset:2px}
+#map{display:grid;grid-template-columns:84px repeat(14,minmax(0,1fr));gap:4px;align-items:center;margin:15px 0}
+#map button,#map b,#map i{font:600 12px/1.6 system-ui;text-align:center;padding:6px 0}#map b{text-align:left}#map button{border:1px solid transparent}
+#map button.pick{border-color:#173638;box-shadow:inset 0 0 0 1px #173638}
+.ok{background:#d7f0e9}.near{background:#ffebbf}.over{background:#ffd8cc;color:var(--heat)}
+.summary{margin:18px 0;padding:14px 16px;border-left:3px solid #249280;background:#eff8f4}
+.bar{display:grid;grid-template-columns:126px 1fr 75px;gap:3px 10px;align-items:center;margin:12px 0;font-size:13px}
+.bar b{grid-row:span 2}.bar span{position:relative;background:#edf3f2;height:11px;border-radius:3px}
+.bar i{position:absolute;height:100%;border-radius:3px}.bar strong{text-align:right}
+summary{cursor:pointer;font-weight:600;margin:15px 0 7px}label{max-width:100%}
+@media(max-width:800px){section{padding:15px}#map{grid-template-columns:62px repeat(7,minmax(0,1fr));gap:2px}#map button,#map b,#map i{font-size:clamp(9px,2.65vw,12px)}
+td,th{padding:9px 7px;font-size:12px}td:first-child,th:first-child{position:sticky;left:0;background:white}
+.bar{grid-template-columns:86px 1fr 60px;font-size:12px}h2{font-size:21px}}
+</style>
+<header><div><div class="hrow"><span>VeriBiota &nbsp; / &nbsp; Runtime study 057</span><span class="hold">Integration on hold</span></div>
+<h1>110 of 112 latency checks passed</h1><p>The combined policy passed 26 of 28 workloads across all four panels. Windows missed a different workload in each suite. CPU savings ranged from 22.48% to 23.65%, with no incorrect decisions observed.</p></div></header>
+<main>
+<section><div class="title">01 &nbsp; Primary result</div><h2>Where did the combined policy miss?</h2>
+<p>Both was selected in advance. It starts verification earlier on midsize grids and polls briefly for an immediate follow-up on small grids. Every workload must stay below 5% median and 10% p95. Each panel must save at least 22% process CPU against Immediate.</p>
+<div class="scroll"><table><thead><tr><th>Panel</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed</th></tr></thead><tbody id="score"></tbody></table></div>
+<h3>When did the 111 late calls cross the limit?</h3>
+<div class="scroll"><table><thead><tr><th>Workload</th><th>Late</th><th>By simulation end</th><th>During remaining replay</th><th>At handoff</th><th>p95 without handoff</th></tr></thead><tbody id="failed"></tbody></table></div>
+<p class="note">All six verification policies missed these two checks. The final column stops the clock when both threads have finished. Removing the remaining delivery time alone would leave both results over 10%.</p>
+<p id="sensitivity" class="summary"></p></section>
+<section><div class="title">02 &nbsp; Windows controls</div><h2>What changes when the verifier runs?</h2>
+<p>In 20 hosted jobs the solver and publication-only control each had 203 late calls out of 15,360. With verification active, 1,461 were late. Two jobs accounted for 69.6% of those calls. The late rate rose in 19 of 20 jobs.</p>
+<div class="row"><label>Workload <select id="work"></select></label><label>Schedules <select id="suite"><option value="">A and B</option><option>A</option><option>B</option></select></label>
+<label>Measure <select id="metric"><option value="late">Late rate</option><option value="producer_late">Late by production end</option><option value="late_both">Late vs both references</option><option value="median">Median</option><option value="p95">p95</option></select></label></div>
+<p class="note"><b style="color:var(--green)">● Separate Windows jobs</b> &nbsp; <b style="color:var(--blue)">● One additional Windows VM</b> &nbsp; <span id="n"></span></p>
+<div id="bars"></div><p id="context" class="summary"></p>
+<div class="row"><h3>Paired changes in percentage points</h3><select aria-label="Environment" id="env"><option value="Hosted">Separate Windows jobs</option><option value="Fixed">One additional VM</option></select></div>
+<div class="scroll"><table><thead><tr><th>Change</th><th>Median time</th><th>Production</th><th>Remaining time</th><th>Producer cycles</th><th>Late rate</th><th>95% range for rate</th></tr></thead><tbody id="stage"></tbody></table></div>
+<p class="note">Each treatment has its own adjacent solver runs. We compare within the same randomized round. The medians of paired differences need not add. The ranges resample whole hosted jobs within each suite 4,000 times. One VM cannot measure variation across machines.</p>
+<details><summary>Inspect both reference timings</summary><div class="scroll"><table><thead><tr><th>Target</th><th>p95 vs before</th><th>p95 vs mean</th><th>p95 vs after</th><th>Late vs before</th><th>Late vs after</th><th>Late vs both</th></tr></thead><tbody id="refs"></tbody></table></div></details>
+<details><summary>Compare the individual Windows jobs</summary><div class="scroll"><table><thead><tr><th>Job</th><th>Calls</th><th>Primary late</th><th>Hosted late</th><th>Single VM late</th><th>Hosted production Δ</th><th>Hosted cycles Δ</th></tr></thead><tbody id="jobs"></tbody></table></div></details>
+<details open><summary>What the controls measure</summary><p>Compute only skips the history writes. Solver already records all 33 frames. Publish adds segmentation and progress updates with an idle worker. Both adds dispatch, concurrent replay, learning where applicable and verdict delivery. Only Both issues a verdict.</p>
+<p>The Windows diagnostic ran later in a separate executable with rotating buffers and nearby reference calls. The eight selected IDs cover six earlier misses and two comparison cases. IDs 8 and 19 were outside this experiment. These controls cannot establish the cause of the two primary misses.</p></details></section>
+<section><div class="title">03 &nbsp; All workloads</div><h2>Compare policies and workloads</h2>
+<div class="row"><label>Policy <select id="mode"></select></label><label>Overhead <select id="measure"><option>p95</option><option>median</option></select></label><label>ID <select id="id"></select></label></div>
+<div id="map"></div><p class="note">Cells show percent overhead from 960 paired observations each. Amber indicates a value within 10% below the limit. Red indicates a miss. Select a cell for details.</p>
+<div class="scroll"><table><thead><tr><th>Panel</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>Late vs both solvers</th></tr></thead><tbody id="details"></tbody></table></div>
+<p id="pairs"></p></section>
+<section><div class="title">04 &nbsp; Correctness and interpretation</div><h2>No incorrect decisions observed</h2>
+<p>Across six verification policies, 645,120 valid histories were accepted and 409,222 injected faults were rejected. Separate audits matched 19,050,919,404 values bit for bit. All four builds passed 112 Rust tests and the same 131,072 power vectors.</p>
+<p>Next, include IDs 8 and 19 in the controls. Test a bounded pause between unsuccessful progress checks against the frozen worker. Add a diagnostic that receives the command and watches progress without replay, to distinguish polling from verification work. Keep all original gates and all jobs.</p></section>
+</main>
+<footer><a href="https://github.com/OmnisGenomics/VeriBiota/commit/c7b10f62cbd29b0755fbd81b8204cee24d540979">Experiment</a> · <a href="https://github.com/OmnisGenomics/VeriBiota/actions/runs/52021162056">Suite A</a> · <a href="https://github.com/OmnisGenomics/VeriBiota/actions/runs/52021162012">Suite B</a></footer>
+<script>
+const D=__DATA__, $=k=>document.getElementById(k),fmt=(v,n=2)=>v.toFixed(n)+'%',sign=x=>(x>0?'+':'')+x.toFixed(3),row=v=>'<tr>'+v.map(x=>'<td>'+x+'</td>').join('')+'</tr>',flag=(v,b)=>'<span class="'+(b?'p':'f')+'">'+v+'</span>';
+const opt=(k,v)=>$(k).innerHTML=v.map(i=>'<option value="'+i+'">'+(i==='all'?'All eight':i)+'</option>').join('');
+const panes=['Linux A','Linux B','Windows A','Windows B'], lab={bare:'Compute only',solver:'Solver',publish:'Publish',both:'Both'};
+opt('work',['all',0,9,14,15,22,23,24,25]);opt('id',Array.from({length:28},(_,i)=>i));$('id').value='19';opt('mode',['Both','Wide','Early','Ready','Spin','Immediate','Duplicate']);
+$('score').innerHTML=panes.map(p=>{let r=D.panels.find(t=>t.mode==='Both'&&t.panel===p);return row([p,flag(r.passed+'/28',r.passed===28),fmt(r.median,3),flag(fmt(r.p95,3),r.p95<10),fmt(r.saving),r.jobs+'/10',r.miss||'—'])}).join('');
+let misses=D.cells.filter(r=>r.mode==='Both'&&!r.passed);
+$('failed').innerHTML=misses.map(r=>row([r.panel+' · ID '+r.case,r.late,r.production,r.worker,r.handoff,fmt(r.no_handoff_p95,3)])).join('');
+$('sensitivity').textContent=misses.map(r=>{let j=D.byjob.filter(t=>t.case===r.case&&t.panel===r.panel).sort((a,b)=>b.late-a.late)[0];return r.panel+' job '+j.job+' contributed '+j.late+' of '+r.late+' late calls. Omitting it would give '+fmt(j.omit_p95)+' p95.'}).join(' ')+' Both jobs remain in the result.';
+function probe(){
+ const c=$('work').value,k=$('metric').value,s=$('suite').value,env=$('env').value,sel=v=>v+(s?' '+s:'');
+ const at=(arr,p)=>arr.filter(r=>r.panel===sel(p)&&String(r.case)===c),a=at(D.diagnostic,'Hosted'),b=at(D.diagnostic,'Fixed'),q=at(D.diagnostic,env);
+ const value=r=>['median','p95'].includes(k)?r[k]:100*r[k]/r.n;
+ let nums=[...a,...b].map(value),min=Math.min(0,...nums),max=Math.max(.01,...nums),x=v=>100*(v-min)/(max-min);
+ const line=(r,color)=>'<span><i style="background:'+color+';left:'+x(Math.min(0,value(r)))+'%;width:'+Math.abs(x(0)-x(value(r)))+'%"></i></span><strong>'+fmt(value(r))+'</strong>';
+ $('bars').innerHTML=a.map((r,i)=>'<div class="bar"><b>'+lab[r.mode]+'</b>'+line(r,'var(--green)')+line(b[i],'var(--blue)')+'</div>').join('');
+ $('n').textContent=a[0].n.toLocaleString('en-US')+' calls per bar';
+ $('context').textContent='Of '+a[3].late+' hosted late calls with Both, '+a[3].producer_late+' had crossed by simulation end. On the single VM, '+b[3].producer_late+' of '+b[3].late+' crossed by then.';
+ $('stage').innerHTML=at(D.paired,env).map(r=>row([lab[r.left]+' → '+lab[r.right],sign(r.total_delta),sign(r.production_delta),sign(r.tail_delta),sign(r.cycles_delta),sign(r.rate_delta),r.low===null?'—':sign(r.low)+' to '+sign(r.high)])).join('');
+ $('refs').innerHTML=q.map(r=>row([lab[r.mode],fmt(r.before_p95),fmt(r.p95),fmt(r.after_p95),r.late_before,r.late_after,r.late_both])).join('');
+ const jobs=D.jobs.filter(r=>String(r.case)===c&&(!s||s===r.suite));
+ $('jobs').innerHTML=jobs.filter(r=>r.panel==='Hosted').sort((a,b)=>b.both_late-a.both_late).map(r=>row([r.suite+' · '+r.shard,r.n,r.primary_late,r.both_late,jobs.find(x=>x.panel==='Fixed'&&x.shard===r.shard&&x.suite===r.suite).both_late,sign(r.production_delta),sign(r.cycles_delta)])).join('');
+}
+function draw(){
+ const m=$('mode').value,c=+$('id').value,k=$('measure').value,h=k==='p95'?10:5,width=innerWidth<=800?7:14;
+ const data=panes.map(p=>D.cells.filter(r=>r.mode===m&&r.panel===p));
+ let html='';
+ for(let base=0;base<28;base+=width){
+  let ids=Array.from({length:width},(_,i)=>base+i);
+  html+='<div></div>'+ids.map(i=>'<i>'+i+'</i>').join('');
+  data.forEach((arr,j)=>{html+='<b>'+panes[j]+'</b>'+ids.map(i=>{let v=arr[i][k];return '<button data-i="'+i+'" aria-label="'+panes[j]+' workload '+i+' '+fmt(v,4)+'" class="'+(v>=h?'over':v>=.9*h?'near':'ok')+(i===c?' pick':'')+'">'+v.toFixed(2)+'</button>'}).join('')})
+ }
+ $('map').innerHTML=html;document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{$('id').value=b.dataset.i;draw()});
+ $('details').innerHTML=data.map(a=>{let r=a[c];return row([r.panel,flag(fmt(r.median,4),r.median<5),flag(fmt(r.p95,4),r.p95<10),r.late,r.production,r.late_vs_both])}).join('');
+ let pos=D.positions.filter(r=>r.case===c&&r.panel.startsWith('Windows'));
+ $('pairs').textContent=m==='Both'&&pos.length?'First and second call p95 · '+['Windows A','Windows B'].map(p=>p+' '+pos.filter(r=>r.panel===p).map(r=>fmt(r.p95)).join(' / ')).join(' · '):'';
+}
+for(let k of ['work','suite','env','metric'])$(k).onchange=probe;
+for(let k of ['mode','measure','id'])$(k).onchange=draw;
+window.onresize=draw;draw();probe();
+</script></html>
