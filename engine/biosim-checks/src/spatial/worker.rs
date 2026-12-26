@@ -155,14 +155,7 @@ pub unsafe extern "C" fn veribiota_adaptive_new(
     if data.is_null() || len==0 || len>64*1024*1024 {return 0}
     let created=catch_unwind(||{
         let m:Model=serde_json::from_slice(slice::from_raw_parts(data,len)).ok()?;
-        if m.cache_reference || m.workers>1 || m.tile_planes!=0{return None}
-        let plan=Spatial::build(m).ok()?;
-        let steps=plan.steps.iter().map(|&(n,_)|n).sum();
-        match select(plan.dense.is_some(),plan.initial.len(),steps,plan.steps.len()+1){
-            Execution::Inline=>Some((1,Box::into_raw(Box::new(plan)),std::ptr::null_mut())),
-            Execution::Batch(b)=>Some((2,std::ptr::null_mut(),spawn_worker(plan,b)?)),
-            Execution::Stream=>Some((3,std::ptr::null_mut(),spawn_worker(plan,4)?)),
-        }
+        construct(m)
     }).ok().flatten();
     if let Some((tag,spatial_handle,worker_handle))=created {
         *inline=spatial_handle;
@@ -249,3 +242,16 @@ pub unsafe extern "C" fn veribiota_worker_finish(w:*mut Worker)->i32 {
 pub unsafe extern "C" fn veribiota_worker_free(w:*mut Worker) {
     if !w.is_null() {drop(Box::from_raw(w))}
 }
+
+fn construct(m: Model) -> Option<(i32, *mut Spatial, *mut Worker)> {
+        if m.cache_reference || m.workers>1 || m.tile_planes!=0{return None}
+        let plan=Spatial::build(m).ok()?;
+        let steps=plan.steps.iter().map(|&(n,_)|n).sum();
+        match select(plan.dense.is_some(),plan.initial.len(),steps,plan.steps.len()+1){
+            Execution::Inline=>Some((1,Box::into_raw(Box::new(plan)),std::ptr::null_mut())),
+            Execution::Batch(b)=>Some((2,std::ptr::null_mut(),spawn_worker(plan,b)?)),
+            Execution::Stream=>Some((3,std::ptr::null_mut(),spawn_worker(plan,4)?)),
+        }
+}
+
+mod arrays;

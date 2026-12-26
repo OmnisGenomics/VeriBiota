@@ -1,0 +1,29 @@
+name: Native arrays 025
+on:
+  push:
+    branches: [perf/veribiota-025]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: engine/biosim-checks
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked --lib
+      - run: python ../../tests/audit022/adaptive.py
+      - run: python ../../tests/audit025/arrays.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arrays-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/target/release/libbiosim_checks.so
+            engine/biosim-checks/target/release/biosim_checks.dll
+          if-no-files-found: error
