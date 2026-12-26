@@ -1435,3 +1435,5 @@ pub mod edge32;
 mod runtime032;
 #[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod runtime033;
+#[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
+mod runtime034;

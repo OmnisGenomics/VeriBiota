@@ -10,7 +10,7 @@ enum Source {
     Fixed(usize),
     Slot(usize),
 }
-enum Op { Add, Sub, Mul, Div, Pow(i32) }
+enum Op { Add, Sub, Mul, Div, Pow(i32), Ordered(u32) }
 struct Step { op: Op, a: Source, b: Source, dst: usize }
 pub(super) struct Tape {
     steps: Vec<Step>,
@@ -19,6 +19,12 @@ pub(super) struct Tape {
 }
 
 impl Tape {
+    pub(super) fn use_ordered_powers(&mut self) {
+        for step in &mut self.steps {
+            if let Op::Pow(p) = step.op { step.op = Op::Ordered(p as u32); }
+        }
+    }
+
     pub(super) fn build(rate: &Rate) -> Option<Self> {
         use Instruction::*;
         let mut steps = Vec::new();
@@ -108,6 +114,7 @@ impl Tape {
                     Op::Sub => eval!(i, a[i]-b[i]),
                     Op::Mul => eval!(i, a[i]*b[i]),
                     Op::Div => eval!(i, a[i]/b[i]),
+                    Op::Ordered(power) => bad |= !super::power::block(&a,d,power),
                     // A product can round differently from runtime powi on
                     // MSVC. Preserve the original evaluator for every power.
                     Op::Pow(power) => eval!(i, a[i].powi(power)),

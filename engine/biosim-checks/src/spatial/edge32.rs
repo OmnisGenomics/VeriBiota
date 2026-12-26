@@ -5,6 +5,8 @@ use anyhow::{ensure,Result};
 use std::arch::x86_64::*;
 
 mod compiled;
+mod power;
+pub use power::ordered_power_v1;
 use compiled::Tape;
 
 enum Instruction {
@@ -153,6 +155,19 @@ impl EdgeReplay {
     pub(super) fn compiled(plan:Spatial)->Self{
         let kernel=Kernel::compile(&plan,true);
         Self{plan,kernel}
+    }
+    /// Explicit ORDERED_POWER_V1 opt-in. Reject unsupported plans so that
+    /// fallback can never silently switch arithmetic contracts.
+    pub fn from_json_ordered_v1(data:&[u8])->Result<Self>{
+        let mut replay=Self::from_json_compiled(data)?;
+        replay.enable_ordered_v1()?;
+        Ok(replay)
+    }
+    pub(super) fn enable_ordered_v1(&mut self)->Result<()> {
+        let tapes=self.kernel.as_mut().and_then(|k|k.compiled.as_mut())
+            .ok_or_else(||anyhow::anyhow!("ordered v1 requires compiled replay"))?;
+        for tape in tapes { tape.use_ordered_powers(); }
+        Ok(())
     }
     pub fn uses_compiler(&self)->bool{
         self.kernel.as_ref().is_some_and(|k|k.compiled.is_some())
