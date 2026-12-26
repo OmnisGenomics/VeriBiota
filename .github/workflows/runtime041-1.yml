@@ -1,0 +1,59 @@
+name: Public runtime 041 wave 1
+on:
+  push:
+    branches: [perf/veribiota-041]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked --lib
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit034/oracle.py
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::edge32::power::tests::exact_oracle --nocapture
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit041/build.py
+        working-directory: engine/biosim-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/runtime041
+            engine/biosim-checks/runtime041.exe
+            engine/biosim-checks/oracle.json
+          if-no-files-found: error
+  measure:
+    needs: build
+    env:
+      WAVE: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+      - if: runner.os == 'Linux'
+        run: chmod +x runtime041 && SHARD=${{ matrix.shard }} ./runtime041 --ignored --exact spatial::runtime041::qualify --nocapture
+      - if: runner.os == 'Windows'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ./runtime041.exe --ignored --exact spatial::runtime041::qualify --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.shard }}
+          path: |
+            part-*.jsonl
+            oracle.json
+          if-no-files-found: error
