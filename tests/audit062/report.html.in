@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeriBiota 062 · Fused replication</title>
+<style>
+:root{--ink:#142e37;--sub:#49616b;--green:#016c5b;--teal:#0b9080;--blue:#4765a7;--red:#a93319;--line:#d9e3e5;--pale:#f2f6f7;--mono:ui-monospace,"SF Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f6;color:var(--ink);font:15px/1.53 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1136px,94%);margin:auto}
+header{color:white;padding:23px 0 27px}
+.row,.brand,.flag,.legend,nav,footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}.row,footer{justify-content:space-between}
+.brand,.flag,.kicker{font:600 12px/1.45 var(--mono);letter-spacing:1px;text-transform:uppercase}
+.brand{color:#9fddcd;gap:11px}.brand b{font:650 20px/1.3 system-ui;letter-spacing:-.8px;text-transform:none;color:white}
+.brand svg{width:31px;height:28px}.brand span{border-left:1px solid #557179;padding-left:14px;margin-left:4px}
+.flag{color:#ffda93;font-size:11px;gap:8px}.flag:before{content:"";height:11px;width:3px;border-inline:3px solid currentColor}
+h1{font-size:clamp(30px,3.4vw,43px);line-height:1.15;letter-spacing:-1.25px;margin:32px 0 12px}
+h2{font-size:clamp(22px,2.3vw,29px);line-height:1.2;letter-spacing:-.65px;margin:9px 0 12px}
+h3{font-size:18px;line-height:1.3;margin:19px 0 10px;letter-spacing:-.2px}
+p{margin:8px 0 15px;max-width:100ch}header p{font-size:16px;color:#d7e6e8;max-width:92ch}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:22px;border-top:1px solid #38545e;padding-top:18px}
+#stats b,#stats small{display:block}#stats span,#stats small{font-size:13px;color:#c7dcdf}
+#stats b{font-size:clamp(23px,2.6vw,32px);line-height:1.25;letter-spacing:-.8px;margin-block:2px}
+.win{color:#81ebcc}.fail{color:#ffac8d}
+nav{gap:10px 24px;margin:18px 0}nav a{font-size:14px;font-weight:600;text-decoration:none}
+a{color:var(--green)}a:hover{text-decoration:underline;text-underline-offset:4px;color:var(--ink)}
+section{margin:0 0 20px;padding:25px 27px;background:white;border-radius:12px;border:1px solid var(--line)}
+section,#detailtitle{scroll-margin-top:12px}
+.kicker{color:var(--green)}.kicker span{color:var(--sub);letter-spacing:.45px;margin-left:12px;border-left:1px solid #abbbbe;padding-left:12px;font-weight:500}
+.explain{background:#eef6f5;border-left:3px solid var(--teal);padding:12px 15px;margin:16px 0;max-width:none}
+.note,footer,.legend{font-size:13px;color:var(--sub)}.note{margin:10px 0 13px;max-width:none}
+footer{padding-bottom:30px}footer a{font-weight:550}#links{display:flex;flex-wrap:wrap;gap:7px 18px}
+.scroll{max-width:100%;overflow:auto}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;white-space:nowrap}
+td,th{text-align:right;border-bottom:1px solid #e3eaec;padding:10px}
+th{background:var(--pale);color:var(--sub);font-weight:600;font-size:12px}
+td:first-child,th:first-child{text-align:left;font-weight:600}
+tr:last-child td{border-bottom:0}tr.selection td{background:#e6f6f1}tbody tr:hover td{background:#f0f6f6}
+.bad{color:var(--red);font-weight:650}.good{color:var(--green);font-weight:650}
+.strip{display:flex;align-items:center;justify-content:flex-end;gap:10px}.strip i{display:block;width:clamp(75px,9vw,133px);height:8px;background:#e5ecee;position:relative;border-radius:3px}
+.strip u,.strip em{position:absolute;height:100%;top:0;left:0;border-radius:3px}.strip em{height:14px;top:-3px;border-left:1px solid #152f38}
+.strip u.win{background:var(--teal)}.strip u.fail{background:#e36e4b}
+details{border-top:1px solid var(--line);margin-top:10px}summary{cursor:pointer;font-weight:600;padding:13px 0 7px}details p{font-size:14px}
+select,button{font:inherit;max-width:100%;border:1px solid #acbfc3;border-radius:6px;color:var(--ink);padding:6px 9px;background:white;cursor:pointer}
+button:hover,select:hover{border-color:var(--green)}:focus-visible{outline:3px solid #be7c11;outline-offset:2px}
+select,button,a,summary{touch-action:manipulation}
+label{font-size:14px;font-weight:600;max-width:100%}label select{font-weight:400;margin-left:5px}
+.filter{margin:15px 0;padding:11px 15px;background:var(--pale);border-radius:7px;justify-content:flex-start;gap:10px 21px}
+.tiny{font-size:13px;font-weight:600;padding:5px 8px}
+.legend{margin:12px 0;gap:6px 16px}.dot{display:inline-block;border-radius:2px;width:10px;height:10px;margin-right:6px}
+#map{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr));gap:4px;align-items:center}
+#map i,#map b,#map button{font:600 clamp(11px,1.08vw,13px)/1.4 system-ui;text-align:center;padding:8px 0}
+#map i{color:var(--sub);font-family:var(--mono);font-size:12px;margin-top:4px}
+#map b{text-align:left}
+#map button{border:1px solid transparent;border-radius:4px;letter-spacing:-.2px}
+.ok{background:#d9f1eb;color:#135145}.near{background:#ffeac0;color:#734b13}.over{background:#ffd3c7;color:#932614}
+#map button.over{box-shadow:inset 0 -2px 0 #ce6949}
+#map button:hover,#map button.pick{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#detailtitle{font-size:20px}#diagnosticLink{margin-top:8px;font-weight:600;font-size:14px}
+#panelMode{font-size:14px;color:var(--sub)}
+.swipe,[hidden]{display:none!important}
+@media(max-width:950px){
+ .strip i,.ticknote{display:none}td,th{font-size:12px;padding:9px 7px}
+ td:first-child,th:first-child{position:sticky;left:0;z-index:2}td:first-child{background:white}
+ .swipe{display:block!important}
+ section{padding:18px}
+}
+@media(max-width:850px){
+ #map{grid-template-columns:64px repeat(7,minmax(0,1fr));gap:3px}#map b,#map i,#map button{font-size:clamp(10px,2.6vw,13px)}#map button{padding:10px 0}
+ .filter label{display:grid;gap:5px;flex:1 auto}.filter label select{margin:0}.filter{padding:12px;gap:10px 12px}
+ nav{gap:7px 18px}
+}
+@media(max-width:680px){
+ section{padding:14px;margin-bottom:14px}header{padding:17px 0 19px}h1{margin-top:21px;letter-spacing:-.75px}
+ header p,body{font-size:14px}.brand b{font-size:18px}.brand{gap:7px}.brand span{padding-left:8px;margin-left:1px}
+ .brand svg{width:26px}.brand,.flag{font-size:10px;letter-spacing:.55px}
+ #stats{grid-template-columns:1fr 1fr;gap:11px 8px;padding-top:13px;margin-top:15px}
+ #stats span,#stats small{font-size:12px}.kicker{font-size:11px}
+ nav{gap:5px 14px;margin-block:13px}nav a{font-size:13px}
+ .mainTable th,.mainTable td{font-size:clamp(10px,2.77vw,13px);padding:10px 3px;position:static}
+ .mainTable th:nth-child(n+6),.mainTable td:nth-child(n+6){display:none}
+ .mainTable th span{display:none}.mainTable th:nth-child(3){text-transform:capitalize}.mainTable td{letter-spacing:-.23px}
+ .explain{padding:10px 11px}
+}
+@media(max-width:380px){#map{grid-template-columns:52px repeat(7,minmax(0,1fr));gap:2px}#map button,#map b{font-size:9px}.mainTable td,.mainTable th{font-size:9px;padding:9px 2px}}
+@media print{body{background:white}header,main,footer{width:100%}nav,.strip i,.ticknote,.swipe{display:none!important}section{padding:10px;break-before:page}#primary{break-before:auto}.scroll{overflow:visible}td,th{font-size:10px;padding:6px}tr,#stats,.explain{break-inside:avoid}h2,h3{break-after:avoid}*{print-color-adjust:exact}}
+.multi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.multi>div{border-top:1px solid var(--line);padding-top:9px}
+.multi b{display:block;font-size:14px;margin-bottom:6px}
+.multi .bar{display:grid;grid-template-columns:1fr auto;gap:0 9px;align-items:center;margin:4px 0;font-size:13px;font-weight:550}
+.multi .track{display:block;height:9px;background:#edf2f3;border-radius:2px;position:relative}
+.track i,.track u,.track em{position:absolute;top:0;height:100%;border-radius:2px}
+.track em,.track u{height:13px;top:-2px;border-left:1px solid #142e37}
+.track u{border-left-color:#84979c}
+.bar span:last-child{width:57px;text-align:right}
+.time .bar span:last-child{width:85px}
+.focusPanel{margin:13px 0}.focusPanel h3{margin:0}
+@media(max-width:960px){
+ .multi{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ .multi{gap:9px 13px}
+ .multi .bar{font-size:12px;gap:0 5px}
+ .multi b{font-size:13px}
+ .bar span:last-child{width:52px}
+ .time .bar span:last-child{width:74px}
+}
+@media(max-width:360px){.multi{grid-template-columns:1fr}}
+header{background:linear-gradient(115deg,#0b2932 0%,#113443 77%,#133949 100%)}
+header p{max-width:none;text-wrap:pretty} #primary>p,#fusion>p{text-wrap:pretty}
+.kicker span{display:inline-block}
+.c0{background:#516b82}.c2{background:#008471}
+header h1{text-wrap:balance;letter-spacing:-.035em}#stats b{font-weight:660}
+.brand b, h2{font-weight:660}
+.pairStats{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;border-block:1px solid var(--line);margin:13px 0;padding-block:14px}
+.pairStats div{padding-left:12px;border-left:1px solid var(--line)}
+.pairStats div:first-child{border-left:none;padding-left:0}
+.pairStats span,.pairStats small{color:var(--sub);font-size:13px}
+.pairStats b{display:block;font-weight:650;font-size:clamp(21px,2.2vw,27px);letter-spacing:-.7px;font-variant-numeric:tabular-nums}
+.pairStats small {display:block;line-height:1.4}
+.pairStats span{font-weight:600}
+.benchmark{color:var(--ink);background:#fff;border:1px solid var(--line);padding:6px 10px;font-size:13px;font-weight:600}
+.benchmark[aria-pressed=true],.caseTag:hover,#compare button:focus-visible{background:#113f4a;color:white;border-color:#113f4a}
+.panelBtns{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 10px}
+.caseTag{font-size:13px;margin:0 2px 0 0;padding:3px 7px;min-width:37px;font-family:var(--mono);border-radius:5px}
+.groupBar{height:8px;position:relative;background:#eef2f3;width:100%;border-radius:3px}
+.groupBar i,.groupBar span{position:absolute;display:block;height:100%;top:0;background:#0b9080;border-radius:2px}
+.groupBar i.gain{background:#008570}.groupBar i.cost{background:#d45c3a}
+.groupBar span{left:50%;height:14px;top:-3px;background:#47606a;width:1px}
+#compare table td{padding-block:7px}
+#compare table td:first-child,#compare table th:first-child{width:64px}
+#compare table th:nth-child(5){width:29%;text-align:center}
+#compare table td:nth-child(6),#compare table th:nth-child(6){width:90px}
+.dot.gain{background:#008570}.dot.cost{background:#d45c3a}
+#pairs table{min-width:480px}
+#changeNote{text-wrap:pretty}
+#cohortTable td b,#cpu td b{color:#2d575e}
+#summarizeCompare{max-width:none}
+.scroll[tabindex="0"]{overscroll-behavior-inline:contain}
+@media(max-width:850px){
+ .pairStats{grid-template-columns:1fr 1fr}
+ .pairStats div:nth-child(3){padding-left:0;border:0}
+ .pairStats div{padding-left:10px}
+ .pairStats span,.pairStats small{font-size:12px}
+ #compare table td,#compare table th{padding-inline:6px}
+ #compare table td:nth-child(6),#compare table th:nth-child(6){width:58px}
+}
+@media(max-width:600px){
+ .panelBtns{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+ .panelBtns .benchmark{font-size:12px;letter-spacing:-.15px;padding:7px 2px}
+ .pairStats b{font-size:22px}
+ #compare table td,#compare table th{padding-inline:3px;font-size:12px}
+ #compare table td:first-child,#compare table th:first-child{width:38px}
+ #compare table th:nth-child(5){width:20%}
+ #compare table th:nth-child(2),#compare table td:nth-child(2),#compare table th:nth-child(7),#compare table td:nth-child(7){display:none}
+ #compare table th:nth-child(6),#compare table td:nth-child(6){width:50px}
+ #compare .caseTag{font-size:12px;min-width:29px;padding:4px}
+ .pairStats div{min-width:0}
+}
+@media(max-width:372px){
+ .panelBtns{grid-template-columns:repeat(2,1fr)}
+ #compare table td,#compare table th{font-size:11px}
+ #compare table th:nth-child(5){width:14%}
+}
+@media screen and (min-width:960px) and (min-height:600px){
+ nav{position:sticky;top:0;z-index:5;background:#f2f5f6;padding:17px 0;margin:0;border-bottom:1px solid #e1e9ea}
+ section,#detailtitle{scroll-margin-top:68px}
+}
+:root{--ink:#142e40;--sub:#4c6072;--line:#dce4e9;--pale:#f1f5f8;--blue:#45589a;--teal:#078470;--green:#006955}
+body,nav{background:#f0f4f7}
+header{background:linear-gradient(102deg,#10273b,#153e4e)}
+nav{gap:10px clamp(13px,1.9vw,26px)}
+nav a{color:#185063}
+#verdicts{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:18px;gap:12px}
+#verdicts a{text-decoration:none;display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 8px;padding:15px 20px 16px;background:white;border-radius:10px;border:1px solid var(--line);color:var(--ink)}
+#verdicts a:hover{border-color:#7395a2}
+#verdicts b{font:600 14px/1.5 system-ui}
+#verdicts strong{font:650 26px/1.3 system-ui;letter-spacing:-.5px}
+#verdicts .status{font:600 11px/1.3 var(--mono);background:#dcf5ec;color:var(--green);border-radius:5px;padding:4px 7px;letter-spacing:.4px}
+#verdicts .missed .status{color:var(--red);background:#ffe3d9}
+#verdicts .ratio{display:flex;align-items:baseline;gap:8px;grid-column:1/-1}
+#verdicts .ratio em{font-size:13px;color:var(--sub);font-style:normal;margin-left:auto}
+#verdicts .ratio span{font-size:13px;color:var(--sub)}
+#verdicts .type{grid-column:1/-1;font:550 11px/1.4 var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--sub)}
+#history td,#history th{padding-block:8px}
+#recommendation{border-left:3px solid #677fbd;background:#f0f3fa}
+.caseTag[aria-pressed=true]{background:#16445b;color:white}
+#sensRows td{padding-block:6px}
+#sensRows tr.caseStart td{border-top:2px solid var(--line)}
+#sensRows td:nth-child(4){width:24%}
+.range{position:relative;border-radius:2px;background:#eef2f5;height:10px;width:100%;min-width:90px}
+.range span{position:absolute;height:100%;background:#96b5c9;left:0;top:0;border-radius:3px}
+.range .estimate{height:11px;width:11px;position:absolute;border:1px solid #fff;background:#153c52;border-radius:50%;transform:translate(-50%,-50%);top:50%;z-index:1}
+.range .estimate.miss{background:var(--red)}
+.range em{position:absolute;width:1.5px;background:#be472e;height:16px;top:-3px}
+.dot.limit{width:2px;border-radius:0;background:#be472e;height:12px}
+.dot.rangeBand{background:#96b5c9;width:20px}
+.dot.center{border-radius:50%;background:#153c52}
+#sensTitle{text-align:center}
+#sensitivity .filter,#stress .filter,#general .filter{gap:12px 19px}
+#extraInfo{border-top:1px solid var(--line);margin-top:9px;padding:10px 0 14px;font-size:14px}
+#extraInfo span{display:block;color:var(--sub);margin:2px 0 7px}
+#extraInfo code{font:500 13px/1.5 var(--mono);color:#324179;background:#eef2fb;border:1px solid #dfe4f5;display:inline-block;padding:3px 8px;margin:4px 8px 0 0;border-radius:5px;overflow-wrap:anywhere;max-width:100%}
+#extraChart .caseTag{margin-right:9px;font-size:13px}
+#extraChart>div>b{display:flex;gap:4px;align-items:center;font-weight:550}
+#extraChart>div>b small{font-size:13px;color:var(--sub)}
+#extraChart>div:has([aria-pressed=true]){border-top:2px solid #16445b;padding-top:8px}
+#extraChart .bar span:last-child,#stressChart .bar span:last-child{width:70px}
+#extraChart .bar .track,#stressChart .bar .track{min-width:20px}
+#stressScores td,#generalTable td,#extraDetail td,#stressRows td{padding-block:9px}
+#stressRows td,#stressRows th{padding-inline:7px}
+#stressChart,#cpuChart{grid-template-columns:repeat(3,minmax(0,1fr))}
+#toSensitivity{margin-top:8px;font-weight:600;font-size:14px}
+#sensitivity h2,#general h2,#stress h2{text-wrap:balance}
+#sensitivity p,#general p,#stress p{text-wrap:pretty}
+.buttonLinks{display:flex;gap:9px;flex-wrap:wrap;margin:14px 0}
+.reference{font-size:14px;font-weight:600;margin:18px 0 8px}
+@media(max-width:990px){
+ #verdicts a{padding:10px 12px}
+ #verdicts .ratio{flex-wrap:wrap;gap:4px 8px}
+ #verdicts .ratio em{margin-left:0;width:100%}
+ #verdicts strong{font-size:22px}
+ #sensRows td:nth-child(4){width:15%}
+}
+@media(max-width:760px){
+ #verdicts{grid-template-columns:1fr;gap:5px;margin-bottom:13px}
+ #verdicts a{display:flex;justify-content:space-between;padding:10px 13px}
+ #verdicts .ratio{align-items:center;flex:1 1 auto;justify-content:flex-end}
+ #verdicts .ratio em{width:auto;margin-left:5px}
+ #verdicts .type{display:none}
+ #verdicts strong{font-size:17px;white-space:nowrap}
+ #verdicts .ratio span,#verdicts .ratio em{font-size:12px}
+ #verdicts b{font-size:13px}
+ #verdicts .status{order:3;min-width:47px;text-align:center}
+ #sensRows td:nth-child(5),#sensitivity th:nth-child(5){display:none}
+ #cpuChart .bar span:last-child{width:51px}
+ .panelBtns{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+ #stressChart{grid-template-columns:1fr}
+ #stressChart .bar span:last-child{width:70px}
+}
+@media(max-width:600px){
+ #verdicts .ratio span{display:none}
+ #verdicts b{font-size:13px}
+ #verdicts strong{font-size:16px}
+ #verdicts .status{font-size:10px;padding:4px 5px;min-width:42px}
+ #verdicts a{padding:9px 10px}
+ #verdicts .ratio em{font-size:11px}
+ #cpuChart .bar{grid-template-columns:1fr}
+ #cpuChart .bar span:last-child{text-align:left;padding-top:2px}
+ #cpuChart .bar .track{height:6px}
+ #cpuChart .bar em,#cpuChart .bar u{height:10px}
+ #extraChart .bar span:last-child{width:60px}
+ #extraChart>div>b small{font-size:12px}
+ #sensRows td,#sensitivity th{padding-inline:5px}
+ #sensRows td,#sensitivity th{font-size:11px}
+ #sensRows .caseTag{font-size:11px;min-width:25px;padding:4px}
+ .multi b{font-size:12px}
+ #sensRows td:nth-child(4){width:auto}
+ .range{min-width:55px}
+ #sensitivity td:nth-child(6),#sensitivity th:nth-child(6){display:none}
+}
+@media(max-width:365px){
+ #verdicts a{gap:4px;padding-inline:8px}
+ #verdicts .ratio em{margin-left:0}
+ #verdicts b,#verdicts .ratio em{font-size:11px}
+ #verdicts strong{font-size:14px}
+ #sensitivity td,#sensitivity th{padding-inline:3px}
+}
+</style>
+</head>
+<body>
+<header><div>
+<div class="row"><div class="brand"><svg aria-hidden="true" viewBox="0 0 32 28" fill="none" stroke="#81ebcc" stroke-width="3.5" stroke-linecap="round"><path d="M2 4l12 21L29 2M12 4l3 6 5-8"/></svg><b>VeriBiota</b><span>Study 062</span></div><span class="flag">Integration on hold</span></div>
+<h1 id="headline">Fused replication</h1>
+<p id="lead"></p>
+<div id="stats"></div>
+</div></header>
+<main>
+<noscript>Enable JavaScript to explore this report. The accompanying ZIP also contains the results as CSV tables.</noscript>
+<nav aria-label="Study sections"><a href="#primary">Replication</a><a href="#sensitivity">Job sensitivity</a><a href="#general">Generalization</a><a href="#stress">Stress</a><a href="#fusion">Fused vs Wide</a><a href="#cpu">CPU</a><a href="#explorer">Workloads</a><a href="#accuracy">Correctness</a></nav>
+<div id="verdicts" aria-label="Fused results by test"></div>
+<section id="primary">
+<div class="kicker">01 &nbsp; Replication<span>Primary result</span></div>
+<h2>Does Fused repeat the result from study 061?</h2>
+<p>We kept the engine, Fused policy and 28 workloads unchanged. Sixty new jobs ran three schedules on Linux and Windows. Each panel combines ten jobs on one operating system and schedule. The separate generalization and stress tests do not change this score.</p>
+<div class="scroll" tabindex="0"><table class="mainTable" aria-label="Qualification of Fused by operating system and suite"><thead><tr><th>Panel</th><th>Passed</th><th><span>Worst </span>median</th><th><span>Worst </span>p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="score"></tbody></table></div>
+<p class="note">Each panel covers ten jobs and 28 workloads. Every workload must stay below 5% median and 10% p95 overhead. <span class="ticknote">Ticks mark these limits.</span> Each panel must save at least 22% process CPU against Immediate. We apply all limits before rounding.</p>
+<p id="decision" class="explain"></p>
+<p class="reference">Fused in the original study and replication</p>
+<div class="scroll" tabindex="0"><table aria-label="Prior result and frozen replication"><thead><tr><th>Study</th><th>Panels</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>Least CPU saved</th></tr></thead><tbody id="history"></tbody></table></div>
+<p class="note">The original study used two schedules. The replication used three new ones, so it had 56 more latency checks and two more CPU checks. Each study reports its own extremes.</p>
+<p class="explain" id="recommendation"></p>
+
+<p class="note swipe">Scroll wide tables horizontally to see all columns.</p>
+<details id="missbox"><summary id="misstitle">Inspect latency misses</summary>
+<div class="scroll" tabindex="0"><table aria-label="Latency misses and job sensitivity"><thead><tr><th>Panel and ID</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>Top job</th><th>Late in job</th><th>p95 without job</th></tr></thead><tbody id="failed"></tbody></table></div>
+<p class="note">A late call took at least 110% of its solver time. The top job contributed the most late calls to that workload in the panel. The final column shows how p95 would change if we left that job out. Every job counts toward qualification. Select a workload to inspect it below.</p></details>
+<details><summary>How do the eight modes compare?</summary>
+<div class="scroll" tabindex="0"><table aria-label="Summary across panels for each mode"><thead><tr><th>Mode</th><th>Checks passed</th><th>Worst median</th><th>Worst p95</th><th>Least CPU saved</th><th>Panels saving ≥22%</th></tr></thead><tbody id="policies"></tbody></table></div>
+<p class="note">Fused is the only candidate for qualification. The other policies provide comparisons. Solver and Duplicate record simulation histories without verification. Solver supplies each block’s latency baseline, and Immediate supplies the CPU baseline. The Both policy changes the timing of worker requests for small and midsize workloads. FusedBoth adds the same evaluator as Fused to that schedule.</p>
+</details>
+</section>
+<section id="sensitivity" tabindex="-1">
+<div class="kicker">02 &nbsp; Job sensitivity<span>Primary measurements</span></div>
+<h2>How often does p95 stay below 10%?</h2>
+<p>We recomputed p95 after changing the mix of jobs in each panel. These checks show how much the result depends on the ten jobs sampled. IDs 22 and 23 also appear in the sustained stress test.</p>
+<div class="row filter">
+<label>Mode <select id="sensMode"><option>Fused</option><option>Wide</option></select></label>
+<label>Workloads <select id="sensScope"><option value="stress">IDs 22 and 23</option><option value="weak">Ten lowest resample pass rates</option></select></label>
+<label>Method <select id="sensMethod"><option value="boot">Resample ten jobs</option><option value="omit">Omit one job</option></select></label>
+</div>
+<p id="sensIntro" class="note"></p>
+<div class="legend" id="sensKey"><span><i class="dot center"></i>Measured p95</span><span><i class="dot rangeBand"></i><span id="sensLegend"></span></span><span><i class="dot limit"></i>10% limit</span><span id="sensScale"></span></div>
+<div class="scroll" tabindex="0"><table aria-label="Job sensitivity by panel and workload"><thead><tr><th>ID</th><th>Panel</th><th>p95</th><th id="sensTitle">Range</th><th>Range of p95</th><th>Below 10%</th><th>Pass rate</th></tr></thead><tbody id="sensRows"></tbody></table></div>
+<p class="explain" id="sensNote" aria-live="polite"></p>
+<p class="note">The pass rate counts recalculations below the p95 limit only. It does not predict a future run’s probability of passing. All jobs count toward the score. Select an ID for its timing breakdown.</p>
+</section>
+<section id="general">
+<div class="kicker">03 &nbsp; Generalization<span>Separate test</span></div>
+<h2>Does fusion carry over to new workloads?</h2>
+<p class="note">We repeated all 20 supplemental jobs after a Windows check of the background process counters failed. The original log did not identify which count was zero. We kept the same verifier, workloads and thresholds, and measured scheduled thread work separately. The archive preserves the incomplete run outside the scores.</p>
+<p>The generalization and stress tests shared 20 additional jobs, ten per operating system. We kept the evaluator unchanged for eight new grids and expression sets. IDs 28 through 33 use fusion throughout. ID 34 combines a fused expression with the standard evaluator. ID 35 uses only the standard evaluator.</p>
+<div class="scroll" tabindex="0"><table aria-label="Generalization results"><thead><tr><th>System</th><th>Mode</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="generalTable"></tbody></table></div>
+<p class="note">Fused determines the outcome. Wide provides a comparison. Each latency check uses 960 calls per mode. The CPU threshold uses combined process CPU for all eight workloads on each operating system.</p>
+<div class="row filter"><label>System <select id="extraSystem"><option>Windows</option><option>Linux</option></select></label>
+<label>Measure <select id="extraMetric"></select></label></div>
+<div class="legend"><span><i class="dot c0"></i>Wide</span><span><i class="dot c2"></i>Fused</span><span id="extraUnit"></span></div>
+<div id="extraChart" class="multi" aria-label="Wide and Fused on eight new workloads"></div>
+<p id="extraNote" class="explain" aria-live="polite"></p>
+<div class="row focusPanel"><h3>Which expressions did the evaluator fuse?</h3><label>Workload <select id="extraID"></select></label></div>
+<div id="extraInfo"></div>
+<div class="scroll" tabindex="0"><table aria-label="New workload selected across both systems"><thead><tr><th>System</th><th>Mode</th><th>Median</th><th>p95</th><th>CPU saved</th><th>Late / calls</th><th>Simulation</th><th>Worker</th><th>Handoff</th></tr></thead><tbody id="extraDetail"></tbody></table></div>
+<p class="note">Select a chart ID to inspect its expressions. The last three columns show when each late call first reached 110% of the paired solver time. They record timing and do not establish the cause. Each workload’s CPU savings use its own Immediate baseline.</p>
+</section>
+<section id="stress" tabindex="-1">
+<div class="kicker">04 &nbsp; Stress<span>Separate test</span></div>
+<h2>How do 22 and 23 hold up under sustained load?</h2>
+<p>Quiet runs used no added load. In the other two conditions, a background process shared the worker or producer core with a target duty cycle of about 25%. Each job ran 64 blocks of 64 calls per mode, totaling 40,960 calls per workload, system, mode and condition.</p>
+<div class="row focusPanel"><h3 id="stressName">Results by condition</h3><label>Mode <select id="stressPolicy"><option>Fused</option><option>Wide</option></select></label></div>
+<div class="scroll" tabindex="0"><table aria-label="Sustained tests by operating system and contention"><thead><tr><th>System</th><th>Load on</th><th>Load CPU</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="stressScores"></tbody></table></div>
+<p class="note">Each row scores the two workloads together for CPU and separately for latency. Load CPU equals the background process’s recorded CPU time divided by elapsed time. The counter can miss short bursts. Each loaded group also had to show positive scheduled thread work. Benchmark CPU excludes the competing process. Only Fused determines this test’s outcome.</p>
+<p class="explain" id="loadClock"></p>
+<div class="row filter"><label>System <select id="stressSystem"><option>Windows</option><option>Linux</option></select></label><label>Measure <select id="stressMetric"></select></label></div>
+<div class="legend"><span><i class="dot c0"></i>ID 22</span><span><i class="dot c2"></i>ID 23</span><span id="stressUnit"></span></div>
+<div id="stressChart" class="multi" aria-label="Effect of background work on IDs 22 and 23"></div>
+<p id="stressNote" class="explain" aria-live="polite"></p>
+<h3 id="stressTitle"></h3>
+<div class="scroll" tabindex="0"><table aria-label="Early and late blocks, CPU and progress stages"><thead><tr><th>Load on</th><th>ID</th><th>Median</th><th>p95</th><th>First p95</th><th>Last p95</th><th>CPU saved</th><th>Late / calls</th><th>Simulation</th><th>Worker</th><th>Handoff</th></tr></thead><tbody id="stressRows"></tbody></table></div>
+<p class="note">First and last p95 use the first and last 16 blocks per job. The full p95 includes all 64 blocks. Simulation, worker and handoff partition late calls by when they crossed the time limit. We used the solver at the same position in each block as the latency reference. These two small workloads have a different CPU mix from the full set of 28.</p>
+<details id="stressTiming"><summary>Inspect elapsed times and CPU over longer intervals</summary>
+<div class="scroll" tabindex="0"><table aria-label="Absolute times and alternative CPU accounting for stress"><thead><tr><th>Load on</th><th>ID</th><th>Solver median</th><th>Solver p95</th><th>Mode median</th><th>Mode p95</th><th>At least 2× solver</th><th>CPU saved per pair</th><th>CPU saved per block</th></tr></thead><tbody id="stressTimes"></tbody></table></div>
+<p class="note">All times are in microseconds. The latency score uses the p95 of paired ratios, so dividing the two p95 values here gives a different statistic. CPU savings use total process CPU across two-call pairs for scoring. The final column checks savings using longer measurements of 64 calls at a time.</p>
+</details>
+<details><summary id="stressContextTitle">Compare individual calls with solver repeats and longer intervals</summary>
+<div class="scroll" tabindex="0"><table aria-label="Scored call overhead and exploratory stress comparisons"><thead><tr><th>Load on</th><th>ID</th><th>Paired call p95</th><th>Solver repeat p95</th><th>64-call block p95</th><th>Total wall overhead</th></tr></thead><tbody id="stressContext"></tbody></table></div>
+<p class="note">Paired call p95 is the scored overhead. To gauge timing jitter without verification, we compared matching call positions in adjacent solver blocks in both directions, giving 40,960 ratios. Block p95 compares 640 sums of 64 calls with their matching solver sums. Total wall overhead compares the sum of all call times with the sum of all solver times. The three exploratory measures leave the score unchanged. Do not subtract them from the scored p95.</p>
+</details>
+<div class="buttonLinks"><button class="tiny" data-primary="22">Inspect 22 in replication</button><button class="tiny" data-primary="23">Inspect 23 in replication</button><a class="tiny" href="#sensitivity">Job sensitivity</a></div>
+</section>
+<section id="fusion">
+<div class="kicker">05 &nbsp; Fused vs Wide<span>Same workloads</span></div>
+<h2>Where does expression fusion help?</h2>
+<p>Wide computes each operation in a separate pass. Fused keeps intermediate values in AVX2 registers for supported expressions and uses the standard evaluator for the rest. The two modes use the same rules for starting the worker and checking progress.</p>
+<div class="pairStats" id="pairStats"></div>
+<p id="summarizeCompare"></p>
+<div class="scroll" tabindex="0"><table aria-label="Fused versus Wide by panel"><thead><tr><th>Panel</th><th>Wide passed</th><th>Fused passed</th><th>New passes</th><th>New misses</th><th>Wide late</th><th>Fused late</th><th>Lower p95 with Fused</th></tr></thead><tbody id="cohortTable"></tbody></table></div>
+<p class="note">A new pass means Fused cleared both latency thresholds where Wide missed at least one. A new miss means only Wide passed. Each panel includes 26,880 calls per mode. A call is late at 110% of solver time. Small changes in p95 can move a workload across a threshold.</p>
+<h3>Compare individual workloads</h3>
+<div class="panelBtns" id="panelBtns" role="group" aria-label="Comparison panel"></div>
+<div class="row filter">
+<label>Measure <select id="pairMeasure">
+<option value="p95">p95 overhead</option><option value="median">Median overhead</option><option value="late">Late rate</option><option value="production">Late by simulation end</option><option value="worker">Late during replay or wait</option><option value="handoff">Late at handoff</option><option value="cpu">CPU savings</option>
+</select></label>
+<label>Workloads <select id="cohort">
+<option value="focus">IDs 22 and 23</option><option value="all">All 28</option><option value="changed">New passes or misses</option><option value="miss">Either mode missed</option><option value="covered">Fusion used</option><option value="fallback">No fusion</option>
+</select></label>
+<label>Order <select id="ranking"><option value="case">Workload ID</option><option value="delta">Largest change</option><option value="improve">Most improved</option><option value="regress">Most regressed</option></select></label>
+</div>
+<div class="legend"><span><i class="dot gain"></i>Improvement</span><span><i class="dot cost"></i>Regression</span><span>Bar center at zero</span></div>
+<div id="compare" class="scroll" tabindex="0"><table aria-label="Fused versus Wide for individual workloads"><thead><tr><th>ID</th><th>Expressions fused</th><th>Wide</th><th>Fused</th><th>Change</th><th>pp</th><th>Latency outcome</th></tr></thead><tbody id="compareRows"></tbody></table></div>
+<p id="changeNote" class="explain" aria-live="polite"></p>
+<p class="note">Each bar shows Fused minus Wide in percentage points (pp). Its length uses the largest absolute change in view. Select an ID to inspect all panels and fusion coverage. The stress tests use IDs 22 and 23.</p>
+<details><summary>Inspect expression coverage for all workloads</summary>
+<div class="scroll" tabindex="0"><table aria-label="Expression fusion per workload"><thead><tr><th>ID</th><th>Grid</th><th>Fields</th><th>Expressions fused</th><th>Invocations per history</th><th>All invocations</th></tr></thead><tbody id="fusionRows"></tbody></table></div>
+<p class="note">Counts cover the primary Fused mode across all three schedules on both operating systems. One invocation evaluates an expression over a plane or a complete volume. Multiple invocations can contribute to one simulation step. The benchmark checks the invocation count of every history.</p>
+</details>
+</section>
+<section id="cpu">
+<div class="kicker">06 &nbsp; CPU savings<span>Qualification</span></div>
+<h2>How much process CPU did each policy save?</h2>
+<p>Each saving uses the same Immediate reference within the panel. The 22% target applies to the total process CPU of all 28 workloads in each panel. Individual jobs and workloads can vary.</p>
+<div class="legend"><span><i class="dot c0"></i>Wide</span><span><i class="dot c2"></i>Fused</span><span>Tick at 22% saved</span></div>
+<div id="cpuChart" class="multi" aria-label="CPU savings compared with Immediate"></div>
+<p class="explain" id="cpuNote"></p>
+<div class="scroll" tabindex="0"><table aria-label="Process CPU totals per panel"><thead><tr><th>Panel</th><th>Immediate</th><th>Wide</th><th>Fused</th><th>Change in savings</th><th>Fused jobs ≥22%</th></tr></thead><tbody id="cpuTotals"></tbody></table></div>
+<p id="zeros" class="note"></p>
+<details><summary>Inspect workload sizes and sensitivity to job mix</summary>
+<div class="scroll" tabindex="0"><table aria-label="Fused CPU savings by workload size"><thead><tr><th>Panel</th><th>Up to 16,384</th><th>16,385–32,768</th><th>Above 32,768</th><th>Fused zero readings</th><th>Omit one job</th><th>95% resampled range</th></tr></thead><tbody id="cpuGroups"></tbody></table></div>
+<p class="note">The three groups use field values per frame. Each saving uses Immediate for the same group. The final columns show overall savings when leaving each job out in turn and resampling all ten jobs with replacement 4,000 times. These ranges describe job sensitivity. All jobs count toward qualification.</p>
+</details>
+</section>
+<section id="explorer" tabindex="-1">
+<div class="kicker">07 &nbsp; Workload explorer</div>
+<h2>Where does verification take longer?</h2>
+<p>Each cell shows overhead as a percentage of solver time over 960 matched calls. Select a cell or a workload ID to inspect results across all six panels.</p>
+<div class="row filter"><label>Mode <select id="mode"></select></label><label>Overhead <select id="measure"><option value="p95">p95</option><option value="median">Median</option></select></label><label>Workload ID <select id="id"></select></label></div>
+<p id="panelMode" aria-live="polite"></p>
+<div class="legend"><span><i class="dot ok"></i>Below 90% of limit</span><span><i class="dot near"></i>90% to just below limit</span><span><i class="dot over"></i>At or above limit</span></div>
+<div id="map" role="group" aria-label="Overhead by panel and workload"></div>
+<h3 id="detailtitle" tabindex="-1"></h3>
+<p class="note" id="shapedetail"></p>
+<div class="scroll" tabindex="0"><table aria-label="Selected workload across suites"><thead><tr><th>Panel</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>During replay or wait</th><th>At handoff</th><th>Late vs both solvers</th></tr></thead><tbody id="detail"></tbody></table></div>
+<p class="note" id="phaseNote"></p>
+<button id="diagnosticLink">Inspect IDs 22 and 23 under stress</button> <button id="toSensitivity">Inspect job sensitivity</button>
+<div id="pairs"></div>
+<div id="referenceBox">
+<details><summary>Where did the time go with the same worker start step?</summary>
+<p>We repeated Wide and Fused at the launch step chosen by Wide. We measured how much of the worker’s elapsed time went to checking and waiting for frames. The rest includes replay, comparison, instrumentation and scheduling delays.</p>
+<div class="scroll" tabindex="0"><table aria-label="Matched worker launch step comparisons"><thead><tr><th>Panel</th><th>Pairs</th><th>Outside waits (µs)</th><th>Check and wait (µs)</th><th>Full worker span (µs)</th><th>Simulation (µs)</th><th>To verdict (µs)</th></tr></thead><tbody id="fixedStep"></tbody></table></div>
+<p class="note">Each column shows the median of paired changes in microseconds, Fused minus Wide. Negative means faster. Medians need not add up. These extra timings stay outside qualification.</p>
+</details>
+<details><summary>How often did fusion reduce the late rate?</summary>
+<div class="scroll" tabindex="0"><table aria-label="Paired changes in the primary late rate"><thead><tr><th>Panel</th><th>Wide late</th><th>Fused late</th><th>Change (pp)</th><th>95% resampled range (pp)</th><th>Jobs improved</th><th>Jobs tied</th></tr></thead><tbody id="pairedRate"></tbody></table></div>
+<p class="note">The primary runs let each policy choose its own start step. These changes in percentage points compare each policy’s 960 calls per panel. We resampled ten whole jobs together with both policies 4,000 times. Negative values favor Fused.</p>
+</details>
+<h3>How sensitive is Fused to the reference time?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Fused reference comparison"><thead><tr><th>Panel</th><th>Scored p95</th><th>p95 vs duplicate</th><th>p95 vs mean</th><th>Duplicate vs solver p95</th><th>Top three jobs</th><th>Fused late in those jobs</th><th>Duplicate late in those jobs</th></tr></thead><tbody id="references"></tbody></table></div>
+<p class="note">The duplicate runs the same simulation without verification. The alternate p95 values use the duplicate or the mean of both solver times in each block. The top three jobs had the most late Fused calls, with ties broken by job number. Counts show their share of each mode’s late calls. These exploratory comparisons leave all scored results unchanged.</p>
+</div>
+<div id="omitbox">
+<h3>How much does a single job matter?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Sensitivity to excluding one job"><thead><tr><th>Panel</th><th>Top job</th><th>Late in job</th><th>Total late</th><th>Full p95</th><th>p95 without top job</th><th>Range omitting any one job</th></tr></thead><tbody id="omit"></tbody></table></div>
+<p class="note">The top job contributed the most late calls. Ties use the lowest job number. The range covers ten recalculations, each omitting a different job. Every original job remains in the score.</p>
+</div>
+</section>
+<section id="accuracy">
+<div class="kicker">08 &nbsp; Correctness</div>
+<h2>Zero incorrect decisions observed</h2>
+<p id="audit"></p><p id="builds"></p>
+<div class="scroll" tabindex="0"><table aria-label="Verification checks by policy"><thead><tr><th>Policy</th><th>Valid histories accepted</th><th>Injected faults rejected</th><th>Bitwise scalar matches</th></tr></thead><tbody id="verified"></tbody></table></div>
+<p class="note">Totals include all six verification policies from qualification. Fault injections and bitwise audits run separately from the timed valid calls. These totals exclude instrumented repeats, generalization and stress tests.</p>
+<h3>Separate correctness checks</h3>
+<div class="scroll" tabindex="0"><table aria-label="Additional verification totals"><thead><tr><th>Test</th><th>Valid histories accepted</th><th>Injected faults rejected</th><th>Bitwise scalar matches</th></tr></thead><tbody id="additionalAudit"></tbody></table></div>
+<p class="note">Generalization retains six verification modes. Sustained testing uses Immediate, Wide and Fused. Each of the two additional builds passed 132 Rust tests and 131,072 power-function test vectors.</p>
+<details><summary>How to interpret the benchmarks</summary>
+<p>Suites A, B and C used schedules 14, 15 and 16, respectively. Each ran ten GitHub Actions jobs on Ubuntu 24.04 and ten on Windows Server 2022. Simulation and replay ran on distinct cores as reported by the guest operating system. Every job ran 96 blocks per workload. Each block included eight modes, with order balanced across blocks. IDs 0 and 8 use the same inputs, as do 7 and 9.</p>
+<p>Overhead equals 100 × (elapsed time ÷ solver time − 1), using the solver in the same block. A workload passes if median overhead is below 5% and p95 overhead is below 10%. We calculate p95 by linear interpolation at zero-based rank 0.95 × 959. Each workload must pass on every panel.</p>
+<p>CPU savings equal 100 × (1 − Fused CPU ÷ Immediate CPU), using process CPU totals for each panel. Small workloads run in pairs, including CPU consumed between calls. Each panel must save at least 22%. Individual jobs and workload sizes can vary.</p>
+<p>The measurements describe these synthetic workloads on hosted virtual machines. The guest CPU topology cannot establish physical core placement. The accompanying archive contains the raw measurements, scoring code and reproduction instructions.</p></details>
+</section>
+</main>
+<footer><span id="links"></span><span>VeriBiota 062 &nbsp; / &nbsp; Offline evidence explorer</span></footer>
+<script>
+'use strict';
+const D=__DATA__;
+const $=id=>document.getElementById(id), num=x=>Number(x).toLocaleString('en-US');
+const pct=(x,n=2)=>Number(x).toFixed(n)+'%';
+const near=(x,h,n=3)=> Number((+x).toFixed(n))===h&&+x!==h ? (+x<h?'&lt;':'&gt;')+h+'%' : pct(x,n);
+const signed=(x,n=2)=>x==null||x===''?'—':(+x>=.5*10**(-n)?'+':'')+(Math.abs(x)<.5*10**(-n)?0:+x).toFixed(n);
+const flag=(x,pass)=>'<span class="'+(pass?'good':'bad')+'">'+x+'</span>';
+const row=(arr,on=false)=>'<tr'+(on?' class="selection"':'')+'>'+arr.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+const opt=(key,list)=>$(key).innerHTML=list.map(v=>'<option>'+v+'</option>').join('');
+const panes=['Linux A','Linux B','Linux C','Windows A','Windows B','Windows C'];
+const primaryModes=['Fused','Wide','FusedBoth','Both','Spin','Immediate','Duplicate','Solver'];
+const keyed=(a,p,c)=>a.filter(r=>r.panel===p&&String(r.case)===String(c));
+const high=(a,k)=>Math.max(...a.map(x=>x[k])),low=(a,k)=>Math.min(...a.map(x=>x[k]));
+const policy=(a,m)=>a.filter(r=>r.mode===m);
+const total=(a,k)=>a.reduce((n,r)=>n+Number(r[k]),0);
+const selected=policy(D.cells,'Fused'),scores=policy(D.panels,'Fused');
+const missed=selected.filter(r=>!r.passed).sort((a,b)=>b.p95-a.p95);
+const count=new Set(selected.map(r=>r.case)).size;
+const coverage=count-new Set(missed.map(r=>r.case)).size;
+const cpuPass=scores.filter(r=>r.cpu_pass).length;
+const worst=selected.slice().sort((a,b)=>b.p95-a.p95)[0];
+const maxMedian=high(scores,'median'),maxP95=high(scores,'p95'),minSaving=low(scores,'saving');
+const jobs=(p,c,m)=>policy(keyed(D.byjob,p,c),m).sort((a,b)=>b.late-a.late||a.job-b.job);
+const check=(v,h,n=3)=>flag(near(v,h,n),v<h);
+const tally=(label,v,ok,desc)=>'<div><span>'+label+'</span><b class="'+(ok?'win':'fail')+'">'+v+'</b><small>'+desc+'</small></div>';
+$('headline').textContent='Fused passed '+(selected.length-missed.length)+' of '+selected.length+' latency checks';
+$('lead').textContent=coverage+' of '+count+' workloads passed on both operating systems in all three suites. Fused saved at least 22% CPU in '+(cpuPass===6?'all six':cpuPass+' of six')+' panels.';
+$('stats').innerHTML=tally('Worst median',near(maxMedian,5),maxMedian<5,'Target below 5%')+
+ tally('Worst p95',near(maxP95,10),maxP95<10,'Target below 10%')+
+ tally('Minimum CPU saved',near(minSaving,22,2),cpuPass===6,'Target at least 22%')+
+ tally('Decision accuracy','100%',true,'Across six policies');
+function strip(v,h,high){
+ const scale=Math.max(h*1.12,high*1.04);
+ return '<div class="strip">'+check(v,h)+'<i aria-hidden="true"><u class="'+(v<h?'win':'fail')+'" style="width:'+Math.max(0,100*v/scale)+'%"></u><em style="left:'+100*h/scale+'%"></em></i></div>';
+}
+$('score').innerHTML=panes.map(p=>{
+ const r=scores.find(x=>x.panel===p);
+ const ids=missed.filter(v=>v.panel===p).map(v=>v.case).sort((a,b)=>a-b);
+ return row([p,flag(r.passed+'/'+count,r.passed===count),strip(r.median,5,maxMedian),strip(r.p95,10,maxP95),flag(near(r.saving,22,2),r.cpu_pass),r.jobs+'/10',ids.join(', ')||'—']);
+}).join('');
+const ok=missed.length===0&&cpuPass===panes.length;
+const below=scores.filter(x=>!x.cpu_pass).map(x=>x.panel);
+$('decision').innerHTML='<strong>'+(ok?'Fused cleared the replication thresholds.':'Fused fell short in replication.')+'</strong> Workload '+worst.case+' on '+worst.panel+' had the highest p95 at '+near(worst.p95,10)+'.'+(below.length?' CPU savings fell below 22% on '+below.join(', ')+'.':'');
+$('missbox').hidden=!missed.length;
+$('missbox').open=false;
+$('misstitle').textContent='Inspect '+missed.length+' missed latency '+(missed.length===1?'check':'checks');
+$('failed').innerHTML=missed.map(r=>{
+ const j=jobs(r.panel,r.case,'Fused')[0];
+ return row(['<button class="tiny" data-fail="'+r.case+'">'+r.panel+' · '+r.case+'</button>',check(r.median,5),check(r.p95,10),r.late,r.production,j.job,j.late,near(j.omit_p95,10)]);
+}).join('');
+$('policies').innerHTML=primaryModes.map(m=>{
+ const a=policy(D.panels,m),pass=total(a,'passed'),saved=total(a,'cpu_pass');
+ return row(['<button class="tiny" data-mode="'+m+'">'+m+'</button>',pass+'/168',near(high(a,'median'),5),near(high(a,'p95'),10),near(low(a,'saving'),22,2),saved+'/6'],m==='Fused');
+}).join('');
+$('verified').innerHTML=primaryModes.slice(0,6).map(m=>{
+ const a=policy(D.audits,m);
+ return row([m,...['valid','rejected','bitwise'].map(k=>num(total(a,k)))],m==='Fused');
+}).join('');
+$('builds').textContent='Each of the six replication builds passed '+D.tests+' Rust tests and 131,072 power-function test vectors.';
+const wideRows=policy(D.cells,'Wide');
+const fusionFor=id=>D.fusion.find(r=>+r.case===id);
+const inScope=[22,23];
+const single=(p,m)=>D.panels.find(r=>r.panel===p&&r.mode===m);
+const pairs=selected.map(f=>{
+ const w=keyed(wideRows,f.panel,f.case)[0],cov=fusionFor(f.case);
+ return {p:f.panel,c:f.case,f,w,cov,change:f.passed-w.passed};
+});
+const raised=a=>a.filter(r=>r.change>0).length;
+const lost=a=>a.filter(r=>r.change<0).length;
+const lower=a=>a.filter(r=>r.f.p95<r.w.p95).length;
+const tile=(label,n,t)=>'<div><span>'+label+'</span><b>'+n+'</b><small>'+t+'</small></div>';
+const widePeak=wideRows.slice().sort((a,b)=>b.p95-a.p95)[0];
+const nHits=total(D.fusion,'hits'),covCount=total(D.fusion,'covered'),fxCount=total(D.fusion,'fused_rates'),allFx=total(D.fusion,'rates');
+const baseLate=total(wideRows,'late'),newLate=total(selected,'late');
+$('pairStats').innerHTML=tile('Fusion coverage',covCount+' / '+count,fxCount+' of '+allFx+' expressions')+
+ tile('Lower p95 with Fused',lower(pairs)+' / '+pairs.length,'Workload and panel checks')+
+ tile('Latency passes',total(wideRows,'passed')+' → '+total(selected,'passed'),'Wide → Fused')+
+ tile('Late calls',num(baseLate)+' → '+num(newLate),'Wide → Fused');
+$('summarizeCompare').textContent='Across '+num(total(selected,'n'))+' timed histories per mode, Fused had '+(newLate===baseLate?'as many late calls as Wide.':num(Math.abs(newLate-baseLate))+(newLate<baseLate?' fewer':' more')+' late calls than Wide.')+' The worst p95 moved from '+near(widePeak.p95,10)+' to '+near(worst.p95,10)+'. The primary run recorded '+num(nHits)+' fused evaluator invocations.';
+$('cohortTable').innerHTML=panes.map(p=>{
+ const g=pairs.filter(x=>x.p===p);
+ return row([p,single(p,'Wide').passed+'/'+count,'<b>'+single(p,'Fused').passed+'/'+count+'</b>',raised(g),lost(g),num(total(g.map(x=>x.w),'late')),num(total(g.map(x=>x.f),'late')),lower(g)+'/'+count]);
+}).join('');
+const tag=c=>'<button class="caseTag" data-jump="'+c+'" aria-label="Open workload '+c+'">'+String(c).padStart(2,'0')+'</button>';
+$('fusionRows').innerHTML=D.fusion.slice().sort((a,b)=>a.case-b.case).map(r=>{
+ const s=D.shapes.find(x=>x.case===+r.case);
+ return row([tag(r.case),s.shape,s.fields,r.fused_rates+' / '+r.rates,num(r.per_run),num(r.hits)]);
+}).join('');
+let comparePanel=worst.panel;
+$('panelBtns').innerHTML=panes.map(p=>'<button type="button" class="benchmark" data-panelpick="'+p+'">'+p+'</button>').join('');
+if(covCount===count){for(const k of ['fallback','covered'])$('cohort').querySelector('option[value="'+k+'"]').remove()}
+const cohortOK=(r,group)=>group==='all'||(group==='focus'&&inScope.includes(r.c))||
+ (group==='changed'&&r.change!==0)||(group==='miss'&&(!r.f.passed||!r.w.passed))||
+ (group==='covered'&&r.cov.covered)||(group==='fallback'&&!r.cov.covered);
+const resultTag=r=>r.change>0?flag('New pass',true):r.change<0?flag('New miss',false):r.f.passed?'Both passed':'Both missed';
+function compare(){
+ const p=comparePanel,k=$('pairMeasure').value,group=$('cohort').value,sort=$('ranking').value;
+ document.querySelectorAll('[data-panelpick]').forEach(b=>b.setAttribute('aria-pressed',String(p===b.dataset.panelpick)));
+ const isCPU=k==='cpu',h=k==='p95'?10:k==='median'?5:0;
+ const textValue=v=>v==null?'—':h?near(v,h,2):pct(v);
+ const all=pairs.filter(r=>r.p===p&&cohortOK(r,group)).map(r=>{
+    const cpu=isCPU&&D.cpu_groups.find(a=>a.panel===p&&String(a.group)===String(r.c));
+    const val=(x,m)=>isCPU?(+cpu.immediate_ns>0?100*(cpu.immediate_ns-cpu[m+'_ns'])/cpu.immediate_ns:null):h?x[k]:100*x[k]/x.n;
+    const before=val(r.w,'wide'),after=val(r.f,'fused');
+    const delta=before==null||after==null?null:after-before;
+    const benefit=delta==null?0:delta*(isCPU?1:-1);
+    return {...r,before,after,delta,benefit};
+ });
+ const width=Math.max(.00001,...all.map(x=>Math.abs(x.benefit)));
+ all.sort((a,b)=> (sort==='delta'?Math.abs(b.benefit)-Math.abs(a.benefit):sort==='improve'?b.benefit-a.benefit:sort==='regress'?a.benefit-b.benefit:0)||a.c-b.c);
+ $('compareRows').innerHTML=all.map(r=>{
+   const side=r.delta==null?0:50*r.delta/width;
+   const bar='<div class="groupBar" aria-hidden="true"><i class="'+(r.benefit>0?'gain':'cost')+'" style="left:'+(50+Math.min(0,side))+'%;width:'+Math.abs(side)+'%"></i><span></span></div>';
+   const d=r.delta==null?'—':signed(r.delta,3);
+   return row([tag(r.c),r.cov.fused_rates+' / '+r.cov.rates,textValue(r.before),textValue(r.after),bar,r.benefit?flag(d,r.benefit>0):d,resultTag(r)]);
+ }).join('')||'<tr><td colspan="7">No workloads match this filter.</td></tr>';
+ const effective=all.filter(r=>r.delta!=null),better=effective.filter(r=>r.benefit>0).length;
+ const a=$('pairMeasure').selectedOptions[0].textContent;
+ $('changeNote').textContent=all.length?p+' · '+a+(isCPU?' were higher':' was lower')+' with Fused for '+better+' of '+effective.length+' workloads shown. '+
+     (isCPU?'Individual workload savings use their own Immediate readings. Any missing value indicates a zero reference.':h?'Latency outcomes always use both thresholds.':'Rates use all 960 calls per mode and workload. Stages reflect the first crossing of the time limit.'):
+     p+' · Choose a different group to compare measurements.';
+}
+for(const key of ['pairMeasure','cohort','ranking'])$(key).onchange=compare;
+$('panelBtns').onclick=e=>{
+ const button=e.target.closest('[data-panelpick]');
+ if(button){comparePanel=button.dataset.panelpick;compare()}
+};
+$('fusion').addEventListener('click',e=>{
+ const link=e.target.closest('[data-jump]');
+ if(link)choose('Fused',link.dataset.jump,'detailtitle');
+});
+compare();
+$('audit').textContent='The six policies accepted '+num(D.totals.valid)+' valid histories and rejected '+num(D.totals.rejected)+' injected faults. Separate audits matched '+num(D.totals.bitwise)+' scalar values bit for bit.';
+opt('mode',primaryModes);
+opt('id',Array.from({length:count},(_,i)=>i));
+$('id').value=String((missed[0]||worst).case);
+const media=matchMedia('(max-width:850px)');
+function detail(){
+ const m=$('mode').value,c=+$('id').value,shape=D.shapes.find(x=>x.case===c);
+ $('detailtitle').textContent='Workload '+c+' · '+m;
+ $('shapedetail').textContent=shape.shape+' · '+shape.fields+(shape.fields===1?' field':' fields')+' · '+num(shape.values)+' values per frame · '+shape.units+' progress units per verified history'+(shape.repeated==null?'':' · Same inputs as ID '+shape.repeated);
+ if(['Fused','FusedBoth'].includes(m)){
+  const z=fusionFor(c);
+  $('shapedetail').textContent+=' · '+z.fused_rates+' of '+z.rates+' expressions fused · '+num(z.per_run)+' invocations per history';
+ }
+ const find=p=>keyed(D.cells,p,c).find(x=>x.mode===m);
+ $('detail').innerHTML=panes.map(p=>{
+  const r=find(p);
+  return row([p,check(r.median,5,4),check(r.p95,10,4),r.late+' / '+num(r.n),r.production,r.worker,r.handoff,r.late_vs_both]);
+ }).join('');
+ const pos=D.positions.filter(r=>r.case===c&&r.mode===m);
+ $('pairs').innerHTML=pos.length?'<h3>First and second calls in small pairs</h3><div class="scroll" tabindex="0"><table aria-label="Small pair timing by position"><thead><tr><th>Panel</th><th>First p95</th><th>Second p95</th><th>First late</th><th>Second late</th></tr></thead><tbody>'+panes.map(p=>{
+  const pair=pos.filter(r=>r.panel===p).sort((a,b)=>a.position-b.position);
+  return row([p,...pair.map(r=>near(r.p95,10)),...pair.map(r=>r.late)]);
+ }).join('')+'</tbody></table></div>':'';
+ $('referenceBox').hidden=m!=='Fused';
+ $('fixedStep').innerHTML=m==='Fused'?panes.map(p=>{
+  const r=D.matched_groups.find(x=>x.panel===p&&x.group===String(c));
+  return row([p,num(r.n),...['residual','wait','span','simulation','total'].map(k=>signed(+r[k+'_change_us'],3))]);
+ }).join(''):'';
+ $('pairedRate').innerHTML=m==='Fused'?panes.map(p=>{
+  const r=D.primary_contrasts.find(x=>x.panel===p&&x.group===String(c));
+  return row([p,r.wide_late,r.fused_late,signed(+r.late_change_pp,3),signed(+r.low_pp,3)+' to '+signed(+r.high_pp,3),r.jobs_fewer_late+' / 10',r.jobs_tied+' / 10']);
+ }).join(''):'';
+ $('references').innerHTML=m==='Fused'?panes.map(p=>{
+  const r=keyed(D.solver_sensitivity,p,c)[0];
+  return row([p,check(+r.p95,10),near(+r.duplicate_ref_p95,10),near(+r.mean_ref_p95,10),near(+r.duplicate_vs_solver_p95,10),r.top_three.split(' ').join(', '),r.top_late+' / '+r.late,r.top_duplicate+' / '+r.duplicate_late]);
+ }).join(''):'';
+ const show=D.byjob.some(r=>r.case===c&&r.mode===m);
+ $('omitbox').hidden=!show;
+ $('omit').innerHTML=show?panes.map(p=>{
+  const a=jobs(p,c,m),j=a[0],r=find(p);
+  return row([p,j.job,j.late,r.late,near(r.p95,10),near(j.omit_p95,10),near(low(a,'omit_p95'),10)+' to '+near(high(a,'omit_p95'),10)]);
+ }).join(''):'';
+ $('diagnosticLink').hidden=!inScope.includes(c);
+ $('toSensitivity').hidden=!show;
+ $('phaseNote').textContent=['Duplicate','Solver'].includes(m)?'These simulations have no verification worker. The duplicate simulation is an additional latency reference.':'A late call took at least 110% of solver time. The middle columns show when the call first crossed that limit. This timing alone cannot establish the cause. The last column counts calls that were late against both the primary and duplicate solver readings.';
+ document.querySelectorAll('[data-i]').forEach(b=>{const picked=+b.dataset.i===c;b.classList.toggle('pick',picked);b.setAttribute('aria-pressed',String(picked))});
+}
+function draw(){
+ const m=$('mode').value,k=$('measure').value,h=k==='p95'?10:5,width=media.matches?7:14;
+ const sub=policy(D.cells,m);
+ const pass=sub.filter(r=>r[k]<h).length;
+ $('panelMode').textContent=m+' · '+pass+' of 168 below the '+h+'% '+k+' limit. '+(m==='Fused'?'Only Fused determines qualification.':['Duplicate','Solver'].includes(m)?'This mode records history without verification.':'This policy serves as a comparison.');
+ const grid=panes.map(p=>D.cells.filter(r=>r.mode===m&&r.panel===p).sort((a,b)=>a.case-b.case));
+ let html='';
+ for(let base=0;base<count;base+=width){
+  const g=Array.from({length:width},(_,i)=>base+i);
+  html+='<div></div>'+g.map(i=>'<i>'+i+'</i>').join('');
+  grid.forEach((a,j)=>{
+   html+='<b>'+panes[j]+'</b>'+g.map(i=>{
+    const v=a[i][k],desc=panes[j]+' · ID '+i+' · '+k+' '+pct(v,4)+(v>=h?' · At or above limit':' · Below limit');
+    return '<button data-i="'+i+'" data-panel="'+j+'" aria-label="'+desc+'" title="'+desc+'" class="'+(v>=h?'over':v>=.9*h?'near':'ok')+'">'+near(v,h,2).replace('%','')+'</button>';
+   }).join('');
+  });
+ }
+ $('map').innerHTML=html;
+ document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{$('id').value=b.dataset.i;detail()});
+ detail();
+}
+function choose(mode,id,dest){
+ $('mode').value=mode;$('id').value=id;$('measure').value='p95';draw();
+ $(dest).focus({preventScroll:true});$(dest).scrollIntoView({block:'start'});
+}
+document.querySelectorAll('[data-fail]').forEach(b=>b.onclick=()=>choose('Fused',b.dataset.fail,'detailtitle'));
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+ const worst=policy(D.cells,b.dataset.mode).sort((a,b)=>b.p95-a.p95)[0];
+ choose(worst.mode,worst.case,'explorer');
+});
+for(const key of ['mode','measure'])$(key).onchange=draw;
+$('id').onchange=detail;media.addEventListener('change',draw);
+draw();
+function plot(id,series,marks,format,desc,names=panes){
+ const values=series.flat().map(v=>v.y);
+ const min=Math.min(0,...values),max=Math.max(.01,...values,...marks)*1.05;
+ const x=v=>100*(v-min)/(max-min);
+ $(id).innerHTML=names.map((p,i)=>{
+  const bars=series[i].map(v=>{
+   const value=format(v.y),label=p+', '+v.name+', '+desc+' '+value;
+   const tick=marks.map(m=>'<em style="left:'+x(m)+'%"></em>').join('');
+   const zero=min<0?'<u style="left:'+x(0)+'%"></u>':'';
+   const track='<i class="c'+v.color+'" style="left:'+x(Math.min(0,v.y))+'%;width:'+Math.abs(x(v.y)-x(0))+'%"></i>'+tick+zero;
+   return '<div class="bar" role="img" aria-label="'+label+'" title="'+label+'" data-name="'+v.name+'"><span aria-hidden="true" class="track">'+track+'</span><span>'+value+'</span></div>';
+  }).join('');
+  return '<div><b>'+p+'</b>'+bars+'</div>';
+ }).join('');
+}
+const cpuSeries=panes.map(p=>['Wide','Fused'].map((m,i)=>({name:m,color:i*2,y:single(p,m).saving})));
+plot('cpuChart',cpuSeries,[22],v=>near(v,22,2),'Process CPU saved');
+const cpuDiff=cpuSeries.map(v=>v[1].y-v[0].y);
+$('cpuNote').textContent='Fused saved more CPU than Wide in '+cpuDiff.filter(v=>v>0).length+' of 6 panels. The change in savings ranged from '+signed(Math.min(...cpuDiff),3)+' to '+signed(Math.max(...cpuDiff),3)+' percentage points.';
+const sec=v=>(v/1e9).toFixed(3)+' s';
+$('cpuTotals').innerHTML=panes.map((p,i)=>{
+ const w=single(p,'Wide'),f=single(p,'Fused');
+ return row([p,sec(f.immediate_ns),sec(w.cpu_ns),'<b>'+sec(f.cpu_ns)+'</b>',signed(cpuDiff[i],3)+' pp',f.jobs+' / 10']);
+}).join('');
+const winJobs=D.cpu_jobs.filter(r=>r.panel.startsWith('Windows'));
+$('zeros').textContent='On Windows, '+num(total(winJobs,'fused_zero'))+' of '+num(total(winJobs,'calls'))+' Fused calls recorded zero process CPU. Short calls can finish before the counter advances. All readings count toward the totals.';
+$('cpuGroups').innerHTML=panes.map(p=>{
+ const group=key=>D.cpu_groups.find(r=>r.panel===p&&r.group===key);
+ const all=group('all'),res=D.cpu_sensitivity.find(r=>r.panel===p);
+ const omit=D.cpu_jobs.filter(r=>r.panel===p).map(r=>+r.omit_saving_pct);
+ return row([p,...['small','midsize','large'].map(k=>pct(group(k).saving_pct)),pct(100*all.fused_zero/all.calls),
+  pct(Math.min(...omit))+' – '+pct(Math.max(...omit)),pct(res.low)+' – '+pct(res.high)]);
+}).join('');
+const areas=[['Replication','primary',scores,count],['Generalization','general',policy(D.extraPanels,'Fused'),8],['Stress','stress',policy(D.stressPanels,'Fused'),2]];
+const verdicts=areas.map(([label,id,a,n])=>{
+ const passes=total(a,'passed'),cases=a.length*n,cpus=total(a,'cpu_pass'),met=passes===cases&&cpus===a.length;
+ return {label,id,passes,cases,cpus,met,checks:a.length};
+});
+$('verdicts').innerHTML=verdicts.map((r,i)=>
+ '<a href="#'+r.id+'" class="'+(r.met?'passed':'missed')+'"><span class="type">'+(i?'Separate test':'Primary result')+'</span><b>'+r.label+'</b><span class="status">'+(r.met?'PASS':'MISS')+'</span>'+
+ '<span class="ratio"><strong>'+r.passes+' / '+r.cases+'</strong><span>latency</span><em>'+r.cpus+' / '+r.checks+' CPU</em></span></a>').join('');
+$('history').innerHTML=row(['061',4,'112/112',near(1.762485419,5),near(9.6668222,10),near(24.40073318,22,2)])+
+ row(['062',panes.length,(selected.length-missed.length)+'/'+selected.length,near(maxMedian,5),near(maxP95,10),near(minSaving,22,2)],true);
+const failedTests=verdicts.filter(x=>!x.met).map(x=>x.label.toLowerCase());
+$('recommendation').innerHTML='<strong>Integration remains on hold.</strong> '+
+ (failedTests.length?'Unrestricted use requires all three tests to pass. Fused missed at least one threshold in the following tests — '+failedTests.join(', ')+'.':'Fused cleared the replication, generalization and stress thresholds. Integration requires a separate decision.');
+for(let c=0;c<count;c++)$('sensScope').add(new Option('ID '+c,c));
+function sensitivity(){
+ const m=$('sensMode').value,scope=$('sensScope').value,k=$('sensMethod').value,boot=k==='boot';
+ const whole=policy(D.jobsensitivity,m);
+ const byPanel=(a,b)=>+a.case-b.case||panes.indexOf(a.panel)-panes.indexOf(b.panel);
+ const a=scope==='weak'?whole.slice().sort((x,y)=>x.boot_share-y.boot_share||y.p95-x.p95||byPanel(x,y)).slice(0,10):
+     whole.filter(r=>scope==='stress'?inScope.includes(+r.case):+r.case===+scope).sort(byPanel);
+ const lo=Math.min(0,Math.floor(low(a,k+'_low')),Math.floor(low(a,'p95')));
+ const hi=Math.max(11,Math.ceil(high(a,k+'_high')),Math.ceil(high(a,'p95')));
+ const scale=x=>100*(x-lo)/(hi-lo);
+ $('sensIntro').textContent=boot?'We drew ten jobs with replacement 4,000 times. Each draw kept all 96 calls within each chosen job and used the same jobs for both policies.':'We omitted each job once and recomputed p95 for the other nine jobs, giving ten results from 864 calls each.';
+ $('sensLegend').textContent=boot?'Central 95% of resamples':'Minimum to maximum';
+ $('sensScale').textContent='Scale from '+lo+'% to '+hi+'%';
+ $('sensRows').innerHTML=a.map((r,i)=>{
+  const l=+r[k+'_low'],h=+r[k+'_high'],value=+r.p95;
+  const kpass=+r[k+'_pass'],kn=boot?+r.draws:+r.omit_n;
+  const pass=boot?100*r.boot_share:100*kpass/kn;
+  const band=near(l,10)+' – '+near(h,10);
+  const desc='p95 '+pct(value,4)+', '+$('sensLegend').textContent+' from '+pct(l,4)+' to '+pct(h,4)+', '+num(kpass)+' below 10% in '+num(kn);
+  const html='<div role="img" aria-label="'+desc+'" title="'+desc+'" class="range"><span style="left:'+scale(l)+'%;width:'+(scale(h)-scale(l))+'%"></span><em style="left:'+scale(10)+'%"></em><i class="estimate'+(value>=10?' miss':'')+'" style="left:'+scale(value)+'%"></i></div>';
+  const line=row([tag(r.case),r.panel,check(value,10),html,band,num(kpass)+' / '+num(kn),pct(pass)]);
+  return i===6&&scope==='stress'?line.replace('<tr>','<tr class="caseStart">'):line;
+ }).join('');
+ const flips=whole.filter(r=>+r.p95<10?+r.omit_pass<+r.omit_n:+r.omit_pass>0).length;
+ const above=whole.filter(r=>+r.boot_low<10&&+r.boot_high>=10).length;
+ $('sensNote').textContent='Across all '+whole.length+' '+m+' checks, omitting one job changed the p95 outcome in '+flips+' cases. The middle 95% of resampled p95 values spanned the limit in '+above+' cases.';
+}
+for(const k of ['sensMode','sensScope','sensMethod'])$(k).onchange=sensitivity;
+$('sensRows').onclick=e=>{
+ const b=e.target.closest('[data-jump]');
+ if(b)choose($('sensMode').value,b.dataset.jump,'detailtitle');
+};
+function jump(id){$(id).focus({preventScroll:true});$(id).scrollIntoView({block:'start'})}
+$('toSensitivity').onclick=()=>{
+ $('sensScope').value=$('id').value;$('sensMode').value=$('mode').value;sensitivity();jump('sensitivity');
+};
+$('diagnosticLink').onclick=()=>{
+ $('stressPolicy').value=$('mode').value==='Wide'?'Wide':'Fused';stressTest();jump('stress');
+};
+sensitivity();
+const systems=['Linux','Windows'],conditions=['Quiet','Worker','Producer'];
+const modes2=['Fused','Wide'],variants=['Wide','Fused'];
+const metricList=[['p95','p95 overhead'],['median','Median overhead'],['late','Late rate'],['production','Late by simulation end'],['worker','Late during replay or wait'],['handoff','Late at handoff'],['saving','CPU savings']];
+for(const [v,l] of metricList){
+ $('extraMetric').add(new Option(l,v));
+ $('stressMetric').add(new Option(l,v));
+}
+$('stressMetric').add(new Option('First 16 blocks · p95','early_p95'));
+$('stressMetric').add(new Option('Last 16 blocks · p95','late_p95'));
+const measure=(r,k)=>k==='saving'?(r.saving==null||r.saving===''?null:+r.saving):k==='median'||k.endsWith('p95')?+r[k]:100*r[k]/r.n;
+const unit=k=>k==='median'?5:k.endsWith('p95')?10:0;
+const formatMetric=(v,k)=>v==null?'—':unit(k)?near(v,unit(k),2):pct(v);
+function chart(name,k,labels,series){
+ const h=unit(k),title=$(name+'Metric').selectedOptions[0].textContent;
+ $(name+'Unit').textContent=title+' · '+(h?'Tick at '+h+'%':k==='saving'?'Individual workloads vs Immediate':'Percentage of all calls');
+ plot(name+'Chart',series,h?[h]:[],x=>formatMetric(x,k),title,labels);
+}
+function summaryRow(r,n){
+ return [flag(r.passed+'/'+n,+r.passed===n),check(r.median,5),check(r.p95,10),flag(near(r.saving,22,2),!!+r.cpu_pass),r.jobs+'/10',String(r.miss).trim().split(/ +/).join(', ')||'—'];
+}
+const stageValues=r=>[formatMetric(measure(r,'saving'),'saving'),num(r.late)+' / '+num(r.n),num(r.production),num(r.worker),num(r.handoff)];
+const extraBy=(p,c,m)=>D.extraCells.find(v=>v.panel===p&&+v.case===+c&&v.mode===m);
+const newCases=D.extraShapes.slice().sort((a,b)=>a.case-b.case);
+opt('extraID',newCases.map(z=>z.case));$('extraID').value='34';
+$('generalTable').innerHTML=systems.flatMap(p=>modes2.map(m=>{
+ const r=D.extraPanels.find(v=>v.panel===p&&v.mode===m);
+ return row([p,m,...summaryRow(r,8)],m==='Fused');
+})).join('');
+function extraDetail(){
+ const c=+$('extraID').value,z=newCases.find(x=>+x.case===c);
+ $('extraInfo').innerHTML='<b>ID '+c+' · '+z.shape.join(' × ')+' · '+z.fields+' fields · '+num(z.values)+' values per frame</b><span>'+z.fused_rates+' of '+z.rates+' expressions fused · '+num(z.per_run)+' fused invocations per history</span>'+z.description+'<br>'+z.formulas.map(f=>'<code>'+f+'</code>').join('');
+ document.querySelectorAll('[data-new]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.new===c)));
+ $('extraDetail').innerHTML=systems.flatMap(p=>modes2.map(m=>{
+  const r=extraBy(p,c,m);
+  return row([p,m,check(r.median,5),check(r.p95,10),...stageValues(r)],m==='Fused');
+ })).join('');
+}
+function general(){
+ const p=$('extraSystem').value,k=$('extraMetric').value;
+ const series=newCases.map(z=>variants.map((m,i)=>({name:m,y:measure(extraBy(p,z.case,m),k),color:2*i})));
+ chart('extra',k,newCases.map(z=>'ID '+z.case),series);
+ [...$('extraChart').children].forEach((elem,i)=>{
+   const z=newCases[i],dispatch=+z.fused_rates===0?'Fallback':+z.fused_rates<+z.rates?'Mixed':'Full fusion';
+   elem.querySelector('b').innerHTML='<button type="button" class="caseTag" data-new="'+z.case+'" aria-label="Inspect new workload '+z.case+'">'+z.case+'</button><small>'+dispatch+'</small>';
+ });
+ const rows=series.filter(a=>a.every(v=>v.y!=null));
+ const gains=rows.filter(a=>k==='saving'?a[1].y>a[0].y:a[1].y<a[0].y).length;
+ const desc=$('extraMetric').selectedOptions[0].textContent;
+ $('extraNote').textContent=p+' · '+desc+(k==='saving'?' were higher':' was lower')+' with Fused on '+gains+' of '+rows.length+' workloads.'+(rows.length!==series.length?' A dash marks an unavailable CPU ratio.':'')+' Select an ID for both operating systems.';
+ extraDetail();
+}
+$('extraChart').onclick=e=>{
+ const b=e.target.closest('[data-new]');
+ if(b){$('extraID').value=b.dataset.new;extraDetail()}
+};
+$('extraSystem').onchange=$('extraMetric').onchange=general;$('extraID').onchange=extraDetail;
+general();
+const busy=D.loads.filter(x=>x.condition!=='Quiet');
+$('loadClock').textContent=systems.map(os=>{
+ const groups=busy.filter(x=>x.panel===os);
+ const zeros=groups.filter(x=>+x.competitor_cpu_ns===0).length;
+ const time=pct(100*total(groups,'burst_wall_ns')/total(groups,'competitor_wall_ns'));
+ return os+' recorded zero process CPU in '+zeros+' of '+groups.length+' loaded groups. The background process spent '+time+' of elapsed time inside bursts.';
+}).join(' ')+' Burst time includes preemption. The thread counter confirmed activity in every loaded group.';
+function stressTest(){
+ const p=$('stressSystem').value,k=$('stressMetric').value,m=$('stressPolicy').value;
+ const test=(cond,c)=>D.stress.find(v=>v.panel===p&&v.mode===m&&v.condition===cond&&+v.case===c);
+ $('stressName').textContent=m+' by condition';
+ $('stressScores').innerHTML=systems.flatMap(os=>conditions.map(cond=>{
+  const r=D.stressPanels.find(x=>x.panel===os&&x.mode===m&&x.condition===cond);
+  return row([os,cond,pct(r.load_pct),...summaryRow(r,2)],os===p);
+ })).join('');
+ const series=conditions.map(cond=>inScope.map((c,i)=>({name:'ID '+c,y:measure(test(cond,c),k),color:i*2})));
+ chart('stress',k,conditions,series);
+ const desc=$('stressMetric').selectedOptions[0].textContent;
+ const text=inScope.map((c,i)=>{
+  const a=series.map(s=>s[i].y);
+  return 'ID '+c+' changed by '+a.slice(1).map(v=>v==null||a[0]==null?'—':signed(v-a[0],2)).join(' and ')+' pp';
+ });
+ $('stressNote').textContent=p+' · '+m+' · '+desc+' compared with Quiet, for worker and producer load respectively. '+text.join('. ')+'. Changes use percentage points (pp).';
+ $('stressTitle').textContent=p+' · '+m+' timing and late calls';
+ $('stressTiming').hidden=D.stress.some(r=>r.elapsed_us==null||r.solver_us==null||r.double_time==null||r.outer_saving==null);
+ $('stressTimes').innerHTML=$('stressTiming').hidden?'':conditions.flatMap(cond=>inScope.map(c=>{
+  const r=test(cond,c);
+  return row([cond,c,...[r.solver_us,r.solver_p95_us,r.elapsed_us,r.elapsed_p95_us].map(v=>(+v).toFixed(2)),num(r.double_time),formatMetric(measure(r,'saving'),'saving'),pct(r.outer_saving)]);
+ })).join('');
+ $('stressContextTitle').textContent=p+' · '+m+' calls, solver repeats and longer intervals';
+ $('stressContext').innerHTML=conditions.flatMap(cond=>inScope.map(c=>{
+  const r=D.stressContext.find(x=>x.panel===p&&x.mode===m&&x.condition===cond&&+x.case===c);
+  return row([cond,c,check(r.pair_p95,10),pct(r.solver_repeat_p95,3),pct(r.block_p95,3),pct(r.pooled_wall_pct,3)]);
+ })).join('');
+ $('stressRows').innerHTML=conditions.flatMap(cond=>inScope.map(c=>{
+  const r=test(cond,c);
+  return row([cond,c,check(r.median,5),check(r.p95,10),near(r.early_p95,10),near(r.late_p95,10),...stageValues(r)]);
+ })).join('');
+}
+for(const k of ['stressSystem','stressPolicy','stressMetric'])$(k).onchange=stressTest;
+document.querySelectorAll('[data-primary]').forEach(b=>b.onclick=()=>choose('Fused',b.dataset.primary,'detailtitle'));
+stressTest();
+$('additionalAudit').innerHTML=[['Generalization',D.extraTotals],['Stress',D.stressTotals]].map(([label,r])=>
+ row([label,...['valid','rejected','bitwise'].map(k=>num(r[k]))])).join('');
+const repo='https://github.com/OmnisGenomics/VeriBiota/';
+const source=/^[0-9a-f]{40}$/.test(D.commit)?'commit/'+D.commit:'tree/perf/veribiota-062';
+$('links').innerHTML='<a href="'+repo+source+'">Qualification source</a>'+['Suite A','Suite B','Suite C'].map((l,i)=>{
+ const run=D.runs[i];return /^\d+$/.test(run)?'<a href="'+repo+'actions/runs/'+run+'">'+l+'</a>':'';
+}).join('')+'<a href="'+repo+'commit/'+D.studyPin+'">Additional test source</a><a href="'+repo+'actions/runs/'+D.studyRun+'">Additional run</a>';
+</script></body></html>
