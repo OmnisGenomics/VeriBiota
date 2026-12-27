@@ -18,7 +18,7 @@ check(D.cells.length===896&&D.panels.length===32&&D.shapes.length===28,"primary 
 check(D.diagnostic.length===480&&D.paired.length===540&&D.placement.length===240&&D.crossover.length===40,"diagnostic data");
 check(D.byjob.length===2240&&D.positions.length===96,"sensitivity data");
 const misses=D.cells.filter(r=>r.mode==='Both'&&!r.passed);
-check(rows('score')===4&&rows('failed')===misses.length,"primary rows");
+check(rows('cpuGroups')===4&&rows('score')===4&&rows('failed')===misses.length,"primary rows");
 check($('headline').textContent.includes((112-misses.length)+' of 112'),'pass count');
 check($('missbox').hidden===(misses.length===0),'misses visibility');
 check($('links').querySelectorAll('a').length===5,'source links');
@@ -26,6 +26,7 @@ for(const name of ['valid','rejected','bitwise'])check($('audit').textContent.in
 const panels=['Linux A','Linux B','Windows A','Windows B'];
 for(const [i,p] of panels.entries()){
  const v=D.panels.find(r=>r.panel===p&&r.mode==='Both');
+ for(const [k,size] of ['small','midsize','large'].entries())check(content('cpuGroups',i,k+1)===Number(D.cpu_groups.find(r=>r.panel===p&&r.group===size).saving_pct).toFixed(2)+'%','CPU by size');
  check(content('score',i,0)===p&&content('score',i,1)===v.passed+'/28'&&content('score',i,2)===q(v.median,5)&&content('score',i,3)===q(v.p95,10)&&content('score',i,4)===q(v.saving,22,2)&&content('score',i,5)===v.jobs+'/10','panel metrics');
 }
 widths();

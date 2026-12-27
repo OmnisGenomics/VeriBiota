@@ -10,7 +10,7 @@ assert os.environ['GITHUB_REPOSITORY'].lower()=='omnisgenomics/veribiota'
 out=Path('evidence')
 out.mkdir()
 for f in ('README.md','plan.md','crossover.md','leads.json','replay.py','independent.py',
-          'diagnostics.py','controls.py','reproduce.py','crosscheck.py','report.html.in','render_check.py'):
+          'diagnostics.py','controls.py','reproduce.py','crosscheck.py','cpu_breakdown.py','report.html.in','render_check.py'):
     shutil.copyfile(Path(__file__).with_name(f),out/f)
 
 def api(p):

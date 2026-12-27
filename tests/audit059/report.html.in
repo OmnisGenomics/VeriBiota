@@ -121,6 +121,10 @@ td button{font-size:13px}
 <div class="scroll" tabindex="0"><table aria-label="Qualification by operating system and suite"><thead><tr><th>Panel</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="score"></tbody></table></div>
 <p class="note">Every workload must stay below 5% median and 10% p95 overhead. <span class="ticknote">The vertical tick marks 10%.</span> Each panel must save at least 22% aggregate process CPU compared with Immediate. The job count shows how many jobs independently met that target. All decisions use unrounded results.</p>
 <p id="decision" class="summary"></p>
+<details id="cpuBox"><summary>Where did the CPU savings come from?</summary>
+<p class="note">This exploratory check groups workloads by field values per frame. Only the overall CPU saving decides qualification. Each group uses its own Immediate reference.</p>
+<div class="scroll" tabindex="0"><table aria-label="CPU savings by size and job mix"><thead><tr><th>Panel</th><th>Up to 16,384</th><th>16,385–32,768</th><th>Above 32,768</th><th>Zero CPU readings</th><th>Omit one job</th><th>95% resampled range</th></tr></thead><tbody id="cpuGroups"></tbody></table></div>
+<p class="note">A zero CPU reading means the counter did not advance during the measured interval. Small calls can finish within one counter increment. The two ranges show the effect on overall savings of leaving out each job in turn and resampling all ten jobs with replacement 4,000 times. Every job remains in the score.</p></details>
 <details id="missbox"><summary id="misstitle">Inspect latency misses</summary>
 <div class="scroll" tabindex="0"><table aria-label="Latency misses and job sensitivity"><thead><tr><th>Panel and ID</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>Top job</th><th>Late in job</th><th>p95 without job</th></tr></thead><tbody id="failed"></tbody></table></div>
 <p class="note">A late call reached at least 110% of its solver time. The top job contributed the most late calls to that workload and panel. Ties use the lowest job number. The final column illustrates sensitivity to excluding that job. Every job counts toward qualification. Select a workload for full details.</p></details>
@@ -245,6 +249,14 @@ $('score').innerHTML=panes.map(p=>{
 }).join('');
 const ok=missed.length===0&&cpuPass===panes.length;
 $('decision').innerHTML='<strong>'+(ok?'The frozen policy cleared all thresholds.':'The frozen policy fell short of qualification.')+'</strong> The CPU target held in '+cpuPass+' of 4 panels. The highest p95 was '+near(worst.p95,10)+' on '+worst.panel+', workload '+worst.case+'.';
+$('cpuBox').open=cpuPass<4;
+$('cpuGroups').innerHTML=panes.map(p=>{
+ const g=key=>D.cpu_groups.find(r=>r.panel===p&&r.group===key);
+ const counts=g('all'),res=D.cpu_sensitivity.find(r=>r.panel===p);
+ const omit=D.cpu_jobs.filter(r=>r.panel===p).map(r=>+r.omit_saving_pct);
+ return row([p,...['small','midsize','large'].map(k=>pct(g(k).saving_pct)),pct(100*counts.both_zero/counts.calls),
+  pct(Math.min(...omit))+' – '+pct(Math.max(...omit)),pct(res.low)+' – '+pct(res.high)]);
+}).join('');
 $('missbox').hidden=!missed.length;
 $('missbox').open=missed.length>0&&missed.length<=6;
 $('misstitle').textContent='Inspect '+missed.length+' missed latency '+(missed.length===1?'check':'checks');

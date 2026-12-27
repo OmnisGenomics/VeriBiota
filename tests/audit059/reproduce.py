@@ -20,7 +20,11 @@ def main():
         b=pool.submit(run,'crosscheck.py')
         a.result()
         b.result()
+    run('cpu_breakdown.py')
     data=json.loads((ROOT/'primary.json').read_bytes())
+    for key in ('cpu_jobs','cpu_groups','cpu_sensitivity'):
+        with (ROOT/(key+'.csv')).open(newline='',encoding='utf8') as src:
+            data[key]=list(csv.DictReader(src))
     data.update(json.loads((ROOT/'diagnostics.json').read_bytes()))
     data.update(orderRun=ORDER_RUN,crossover=order)
     template=(ROOT/'report.html.in').read_text(encoding='utf8')
