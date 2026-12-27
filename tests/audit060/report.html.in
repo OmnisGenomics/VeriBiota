@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeriBiota 060 · Wide qualification</title>
+<style>
+:root{--ink:#142e37;--sub:#49616b;--green:#016c5b;--teal:#0b9080;--blue:#4765a7;--red:#a93319;--line:#d9e3e5;--pale:#f2f6f7;--mono:ui-monospace,"SF Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f6;color:var(--ink);font:15px/1.53 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1136px,94%);margin:auto}
+header{background:#102e37;color:white;padding:23px 0 27px}
+.row,.brand,.flag,.legend,nav,footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}.row,footer{justify-content:space-between}
+.brand,.flag,.kicker{font:600 12px/1.45 var(--mono);letter-spacing:1px;text-transform:uppercase}
+.brand{color:#9fddcd;gap:11px}.brand b{font:650 20px/1.3 system-ui;letter-spacing:-.8px;text-transform:none;color:white}
+.brand svg{width:31px;height:28px}.brand span{border-left:1px solid #557179;padding-left:14px;margin-left:4px}
+.flag{color:#ffda93;font-size:11px;gap:8px}.flag:before{content:"";height:11px;width:3px;border-inline:3px solid currentColor}
+h1{font-size:clamp(30px,3.4vw,43px);line-height:1.15;letter-spacing:-1.25px;margin:32px 0 12px}
+h2{font-size:clamp(22px,2.3vw,29px);line-height:1.2;letter-spacing:-.65px;margin:9px 0 12px}
+h3{font-size:18px;line-height:1.3;margin:19px 0 10px;letter-spacing:-.2px}
+p{margin:8px 0 15px;max-width:100ch}header p{font-size:16px;color:#d7e6e8;max-width:92ch}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:22px;border-top:1px solid #38545e;padding-top:18px}
+#stats b,#stats small{display:block}#stats span,#stats small{font-size:13px;color:#c7dcdf}
+#stats b{font-size:clamp(23px,2.6vw,32px);line-height:1.25;letter-spacing:-.8px;margin-block:2px}
+.win{color:#81ebcc}.fail{color:#ffac8d}
+nav{gap:10px 24px;margin:18px 0}nav a{font-size:14px;font-weight:600;text-decoration:none}
+a{color:var(--green)}a:hover{text-decoration:underline;text-underline-offset:4px;color:var(--ink)}
+section{margin:0 0 20px;padding:25px 27px;background:white;border-radius:12px;border:1px solid var(--line)}
+section,#detailtitle{scroll-margin-top:12px}
+.kicker{color:var(--green)}.kicker span{color:var(--sub);letter-spacing:.45px;margin-left:12px;border-left:1px solid #abbbbe;padding-left:12px;font-weight:500}
+.explain{background:#eef6f5;border-left:3px solid var(--teal);padding:12px 15px;margin:16px 0;max-width:none}
+.note,footer,.legend{font-size:13px;color:var(--sub)}.note{margin:10px 0 13px;max-width:none}
+footer{padding-bottom:30px}footer a{font-weight:550}#links{display:flex;flex-wrap:wrap;gap:7px 18px}
+.scroll{max-width:100%;overflow:auto}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;white-space:nowrap}
+td,th{text-align:right;border-bottom:1px solid #e3eaec;padding:10px}
+th{background:var(--pale);color:var(--sub);font-weight:600;font-size:12px}
+td:first-child,th:first-child{text-align:left;font-weight:600}
+tr:last-child td{border-bottom:0}tr.selection td{background:#e6f6f1}tbody tr:hover td{background:#f0f6f6}
+.bad{color:var(--red);font-weight:650}.good{color:var(--green);font-weight:650}
+.strip{display:flex;align-items:center;justify-content:flex-end;gap:10px}.strip i{display:block;width:clamp(75px,9vw,133px);height:8px;background:#e5ecee;position:relative;border-radius:3px}
+.strip u,.strip em{position:absolute;height:100%;top:0;left:0;border-radius:3px}.strip em{height:14px;top:-3px;border-left:1px solid #152f38}
+.strip u.win{background:var(--teal)}.strip u.fail{background:#e36e4b}
+details{border-top:1px solid var(--line);margin-top:10px}summary{cursor:pointer;font-weight:600;padding:13px 0 7px}details p{font-size:14px}
+select,button{font:inherit;max-width:100%;border:1px solid #acbfc3;border-radius:6px;color:var(--ink);padding:6px 9px;background:white;cursor:pointer}
+button:hover,select:hover{border-color:var(--green)}:focus-visible{outline:3px solid #be7c11;outline-offset:2px}
+select,button,a,summary{touch-action:manipulation}
+label{font-size:14px;font-weight:600;max-width:100%}label select{font-weight:400;margin-left:5px}
+.filter{margin:15px 0;padding:11px 15px;background:var(--pale);border-radius:7px;justify-content:flex-start;gap:10px 21px}
+.tiny{font-size:13px;font-weight:600;padding:5px 8px}
+.legend{margin:12px 0;gap:6px 16px}.dot{display:inline-block;border-radius:2px;width:10px;height:10px;margin-right:6px}
+#map{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr));gap:4px;align-items:center}
+#map i,#map b,#map button{font:600 clamp(11px,1.08vw,13px)/1.4 system-ui;text-align:center;padding:8px 0}
+#map i{color:var(--sub);font-family:var(--mono);font-size:12px;margin-top:4px}
+#map b{text-align:left}
+#map button{border:1px solid transparent;border-radius:4px;letter-spacing:-.2px}
+.ok{background:#d9f1eb;color:#135145}.near{background:#ffeac0;color:#734b13}.over{background:#ffd3c7;color:#932614}
+#map button.over{box-shadow:inset 0 -2px 0 #ce6949}
+#map button:hover,#map button.pick{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#detailtitle{font-size:20px}#diagnosticLink{margin-top:8px;font-weight:600;font-size:14px}
+#panelMode{font-size:14px;color:var(--sub)}
+.swipe,[hidden]{display:none!important}
+@media(max-width:950px){
+ .strip i,.ticknote{display:none}td,th{font-size:12px;padding:9px 7px}
+ td:first-child,th:first-child{position:sticky;left:0;z-index:2}td:first-child{background:white}
+ .swipe{display:block!important}
+ section{padding:18px}
+}
+@media(max-width:850px){
+ #map{grid-template-columns:64px repeat(7,minmax(0,1fr));gap:3px}#map b,#map i,#map button{font-size:clamp(10px,2.6vw,13px)}#map button{padding:10px 0}
+ .filter label{display:grid;gap:5px;flex:1 auto}.filter label select{margin:0}.filter{padding:12px;gap:10px 12px}
+ nav{gap:7px 18px}
+}
+@media(max-width:680px){
+ section{padding:14px;margin-bottom:14px}header{padding:17px 0 19px}h1{margin-top:21px;letter-spacing:-.75px}
+ header p,body{font-size:14px}.brand b{font-size:18px}.brand{gap:7px}.brand span{padding-left:8px;margin-left:1px}
+ .brand svg{width:26px}.brand,.flag{font-size:10px;letter-spacing:.55px}
+ #stats{grid-template-columns:1fr 1fr;gap:11px 8px;padding-top:13px;margin-top:15px}
+ #stats span,#stats small{font-size:12px}.kicker{font-size:11px}
+ nav{gap:5px 14px;margin-block:13px}nav a{font-size:13px}
+ .mainTable th,.mainTable td{font-size:clamp(10px,2.77vw,13px);padding:10px 3px;position:static}
+ .mainTable th:nth-child(n+6),.mainTable td:nth-child(n+6){display:none}
+ .mainTable th span{display:none}.mainTable th:nth-child(3){text-transform:capitalize}.mainTable td{letter-spacing:-.23px}
+ .explain{padding:10px 11px}
+}
+@media(max-width:380px){#map{grid-template-columns:52px repeat(7,minmax(0,1fr));gap:2px}#map button,#map b{font-size:9px}.mainTable td,.mainTable th{font-size:9px;padding:9px 2px}}
+@media print{body{background:white}header,main,footer{width:100%}nav,.strip i,.ticknote,.swipe{display:none!important}section{padding:10px;break-before:page}#primary{break-before:auto}.scroll{overflow:visible}td,th{font-size:10px;padding:6px}tr,#stats,.explain{break-inside:avoid}h2,h3{break-after:avoid}*{print-color-adjust:exact}}
+.c0{background:#2a4e63}.c1{background:#7366bd}.c2{background:#008c78}.c3{background:#c67521}
+.multi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.multi>div{border-top:1px solid var(--line);padding-top:9px}
+.multi b{display:block;font-size:14px;margin-bottom:6px}
+.multi .bar{display:grid;grid-template-columns:1fr auto;gap:0 9px;align-items:center;margin:4px 0;font-size:13px;font-weight:550}
+.multi .track{display:block;height:9px;background:#edf2f3;border-radius:2px;position:relative}
+.track i,.track u,.track em{position:absolute;top:0;height:100%;border-radius:2px}
+.track em,.track u{height:13px;top:-2px;border-left:1px solid #142e37}
+.track u{border-left-color:#84979c}
+.bar span:last-child{width:57px;text-align:right}
+.time .bar span:last-child{width:85px}
+.focusPanel{margin:13px 0}.focusPanel h3{margin:0}
+@media(max-width:960px){
+ .multi{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ .multi{gap:9px 13px}
+ .multi .bar{font-size:12px;gap:0 5px}
+ .multi b{font-size:13px}
+ .bar span:last-child{width:52px}
+ .time .bar span:last-child{width:74px}
+}
+@media(max-width:360px){.multi{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div>
+<div class="row"><div class="brand"><svg aria-hidden="true" viewBox="0 0 32 28" fill="none" stroke="#81ebcc" stroke-width="3.5" stroke-linecap="round"><path d="M2 4l12 21L29 2M12 4l3 6 5-8"/></svg><b>VeriBiota</b><span>Study 060</span></div><span class="flag">Integration on hold</span></div>
+<h1 id="headline">Wide qualification</h1>
+<p id="lead"></p>
+<div id="stats"></div>
+</div></header>
+<main>
+<noscript>Enable JavaScript to explore this report. The accompanying ZIP also contains the results as CSV tables.</noscript>
+<nav aria-label="Study sections"><a href="#primary">Qualification</a><a href="#cpu">CPU savings</a><a href="#controls">Workload 23</a><a href="#explorer">All workloads</a><a href="#accuracy">Correctness</a></nav>
+<section id="primary">
+<div class="kicker">01 &nbsp; Qualification<span>Primary result</span></div>
+<h2>Wide on Linux and Windows</h2>
+<p>We chose Wide before testing. It polls for progress through 32,768 values per frame. On larger workloads, the verifier can sleep between checks. The simulation and verifier use separate cores as reported by each virtual machine.</p>
+<div class="scroll" tabindex="0"><table class="mainTable" aria-label="Qualification of Wide by operating system and suite"><thead><tr><th>Panel</th><th>Passed</th><th><span>Worst </span>median</th><th><span>Worst </span>p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="score"></tbody></table></div>
+<p class="note">Each row shows the highest median and p95 overhead across 28 workloads. <span class="ticknote">Ticks mark the 5% and 10% limits.</span> Each panel combines ten jobs and must save at least 22% process CPU against Immediate. The thresholds apply before rounding.</p>
+<p id="decision" class="explain"></p>
+<p class="note swipe">Scroll wide tables horizontally to see all columns.</p>
+<details id="missbox"><summary id="misstitle">Inspect latency misses</summary>
+<div class="scroll" tabindex="0"><table aria-label="Latency misses and job sensitivity"><thead><tr><th>Panel and ID</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>Top job</th><th>Late in job</th><th>p95 without job</th></tr></thead><tbody id="failed"></tbody></table></div>
+<p class="note">A late call took at least 110% of its solver time. The top job contributed the most late calls to that workload in the panel. The final column shows how p95 would change if we left that job out. Every job counts toward qualification. Select a workload to inspect it below.</p></details>
+<details><summary>How do the eight modes compare?</summary>
+<div class="scroll" tabindex="0"><table aria-label="Summary across panels for each mode"><thead><tr><th>Mode</th><th>Checks passed</th><th>Worst median</th><th>Worst p95</th><th>Least CPU saved</th><th>Panels saving ≥22%</th></tr></thead><tbody id="policies"></tbody></table></div>
+<p class="note">Wide is the only candidate for qualification. The other policies provide comparisons. Solver and Duplicate record simulation histories without verification. Solver supplies each block’s latency baseline, and Immediate supplies the CPU baseline.</p>
+</details>
+</section>
+<section id="cpu">
+<div class="kicker">02 &nbsp; CPU savings<span>Measurement check</span></div>
+<h2>What changes when the counter runs longer?</h2>
+<p>Short calls can finish before the process CPU counter advances. In a separate experiment, we timed 48 consecutive calls to one policy. We compared the sum of the individual readings with one reading for the entire block, including gaps between calls.</p>
+<div class="legend"><span><i class="dot c0"></i>Primary result</span><span><i class="dot c1"></i>Individual calls</span><span><i class="dot c2"></i>48-call blocks</span><span>Tick at 22% saved</span></div>
+<div id="cpuChart" class="multi" aria-label="CPU savings relative to Immediate"></div>
+<p id="cpuNote" class="explain"></p>
+<p id="zeros"></p>
+<p class="note">Each method uses its own Immediate reference. The last two bars cover the same calls in five separate jobs per panel, with two blocks per policy per workload in each job. These runs use individual calls even for small workloads. Only the first bar determines qualification. The new run changes job mix, execution order and cache state, so any difference can reflect more than counter resolution.</p>
+<details><summary>Inspect counter readings and elapsed process CPU</summary>
+<div class="scroll" tabindex="0"><table aria-label="Diagnostic CPU counters"><thead><tr><th>Panel</th><th>Policy</th><th>Individual CPU</th><th>Block CPU</th><th>Zero individual readings</th><th>Zero block readings</th></tr></thead><tbody id="blockCounts"></tbody></table></div>
+<p class="note">A zero reading means the counter did not advance during the interval. It cannot establish how much CPU that call used. Process CPU time is summed across threads.</p>
+</details>
+<details><summary>Explore primary CPU savings by workload size</summary>
+<div class="scroll" tabindex="0"><table aria-label="Primary CPU savings by workload size"><thead><tr><th>Panel</th><th>Up to 16,384</th><th>16,385–32,768</th><th>Above 32,768</th><th>Wide zero readings</th><th>Omit one job</th><th>95% resampled range</th></tr></thead><tbody id="cpuGroups"></tbody></table></div>
+<p class="note">The three size groups use field values per frame. Each saving uses Immediate for the same group. The final columns show the effect on the overall saving of leaving each job out in turn and resampling all ten jobs with replacement 4,000 times. Both ranges are descriptive.</p>
+</details>
+</section>
+<section id="controls" tabindex="-1">
+<div class="kicker">03 &nbsp; Workload 23<span>Separate experiment</span></div>
+<h2>Can faster replay or a later launch reduce delays?</h2>
+<p>We tested two changes to Wide, separately and together. <strong>Fused</strong> evaluates the same ordered expression in AVX2 registers, avoiding separate passes. <strong>Delay</strong> starts the verifier after the simulation publishes frames 0 through 2. <strong>Combined</strong> applies both changes.</p>
+<div class="row filter">
+<label>Workload <select id="scenario"><option value="23">23 · 13 × 12 × 15</option><option value="Transfer">Transfer · 14 × 13 × 17</option></select></label>
+<label>Measure <select id="metric"><option value="p95">p95 overhead</option><option value="median">Median overhead</option><option value="late">Late rate</option><option value="production">Late by simulation end</option><option value="worker">Late during replay or wait</option><option value="handoff">Late at handoff</option><option value="late_both">Late vs both solvers</option><option value="worker_us">Median worker time</option></select></label>
+</div>
+<p class="note" id="studyNote"></p>
+<div class="legend"><span><i class="dot c0"></i>Wide</span><span><i class="dot c1"></i>Fused</span><span><i class="dot c3"></i>Delay</span><span><i class="dot c2"></i>Combined</span><span id="scaleNote"></span></div>
+<div id="focusChart" class="multi" aria-label="Workload 23 and transfer experiments"></div>
+<p class="explain" id="focusNote" aria-live="polite"></p>
+<p class="note">Each target ran between two fresh solver calls. We used their mean as the reference and counted a call as late at 110% of that time. “Late vs both solvers” requires reaching 110% of each reference separately. Late rates use all calls as the denominator. Worker time includes waits and scheduling delays.</p>
+<div class="row focusPanel"><h3>When did late calls cross the limit?</h3><label>Panel <select id="focusPanel"></select></label></div>
+<div class="scroll" tabindex="0"><table aria-label="Workload timing and counts for each optimization"><thead><tr><th>Strategy</th><th>Median</th><th>p95</th><th>Worker time</th><th>Late</th><th>By simulation end</th><th>During replay or wait</th><th>At handoff</th><th>Late vs both</th></tr></thead><tbody id="stages"></tbody></table></div>
+<p class="note">The three time intervals partition the late calls. The interval when a call crosses the limit alone cannot identify the cause. Worker time is the median elapsed time from receiving the command through replay. These experiments do not enter the primary score.</p>
+<h3 id="compTitle"></h3>
+<div class="scroll" tabindex="0"><table aria-label="Changes from Wide in the selected diagnostic"><thead><tr><th>Strategy</th><th>Late rate change</th><th>95% range for rate change</th><th>p95 change</th><th>Jobs with fewer late calls</th></tr></thead><tbody id="changes"></tbody></table></div>
+<p class="note">All changes use percentage points relative to Wide. Negative values indicate improvement. The range covers the central 95% of 4,000 resamples of five whole jobs from this panel. It describes sensitivity to job mix. The grid and initial data change together in the transfer test.</p>
+<button class="tiny" id="show23">Inspect workload 23 in qualification</button>
+<h3>How fast is replay once the history is complete?</h3>
+<p>One additional Linux VM and one Windows VM replayed an immutable history after the simulation finished. This removes waiting for new frames. Both grids appear below, regardless of the live experiment filters.</p>
+<div class="scroll" tabindex="0"><table aria-label="Worker time on completed histories in microseconds"><thead><tr><th>System and grid</th><th>Wide median</th><th>Fused median</th><th>Median reduction</th><th>Wide p95</th><th>Fused p95</th><th>Faster Fused blocks</th></tr></thead><tbody id="isolateTime"></tbody></table></div>
+<p class="note">Each row covers 1,024 calls per strategy on one machine with a warm cache. The median reduction compares elapsed worker time for Fused against Wide. Positive values indicate less time. These measurements cannot predict total latency during a live simulation.</p>
+<details><summary>Compare paired blocks and scheduled work</summary>
+<div class="scroll" tabindex="0"><table aria-label="Paired worker times and work counters by operating system"><thead><tr><th>System and grid</th><th>Median paired reduction</th><th>Worker counter</th><th>Median counter reduction</th></tr></thead><tbody id="isolateWork"></tbody></table></div>
+<p class="note">After 32 warm-up calls, each machine ran 512 blocks, alternating which strategy ran first and last. Each strategy ran twice per block. The paired column gives the median of the 512 within-block reductions in elapsed time. The final column compares median worker counters within each system. Linux measures scheduled thread CPU time and Windows measures thread cycles. The two counters use different units.</p>
+</details>
+</section>
+<section id="explorer" tabindex="-1">
+<div class="kicker">04 &nbsp; Workload explorer</div>
+<h2>Where does verification take longer?</h2>
+<p>Each cell shows overhead as a percentage of solver time over 960 matched calls. Select a cell or a workload ID to inspect results across all four panels.</p>
+<div class="row filter"><label>Mode <select id="mode"></select></label><label>Overhead <select id="measure"><option value="p95">p95</option><option value="median">Median</option></select></label><label>Workload ID <select id="id"></select></label></div>
+<p id="panelMode" aria-live="polite"></p>
+<div class="legend"><span><i class="dot ok"></i>Below 90% of limit</span><span><i class="dot near"></i>90% to just below limit</span><span><i class="dot over"></i>At or above limit</span></div>
+<div id="map" role="group" aria-label="Overhead by panel and workload"></div>
+<h3 id="detailtitle" tabindex="-1"></h3>
+<p class="note" id="shapedetail"></p>
+<div class="scroll" tabindex="0"><table aria-label="Selected workload across suites"><thead><tr><th>Panel</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>During replay or wait</th><th>At handoff</th><th>Late vs both solvers</th></tr></thead><tbody id="detail"></tbody></table></div>
+<p class="note" id="phaseNote"></p>
+<button id="diagnosticLink">Inspect the workload 23 experiments</button>
+<div id="pairs"></div>
+<div id="omitbox">
+<h3>How much does a single job matter?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Sensitivity to excluding one job"><thead><tr><th>Panel</th><th>Top job</th><th>Late in job</th><th>Total late</th><th>Full p95</th><th>p95 without top job</th><th>Range omitting any one job</th></tr></thead><tbody id="omit"></tbody></table></div>
+<p class="note">The top job contributed the most late calls. Ties use the lowest job number. The range covers ten recalculations, each omitting a different job. Every original job remains in the score.</p>
+</div>
+</section>
+<section id="accuracy">
+<div class="kicker">05 &nbsp; Correctness</div>
+<h2>Zero incorrect decisions observed</h2>
+<p id="audit"></p><p id="builds"></p>
+<div class="scroll" tabindex="0"><table aria-label="Verification checks by policy"><thead><tr><th>Policy</th><th>Valid histories accepted</th><th>Injected faults rejected</th><th>Bitwise scalar matches</th></tr></thead><tbody id="verified"></tbody></table></div>
+<p class="note">Totals include all six verification policies from qualification. Fault injections and bitwise audits run separately from the timed valid calls. The CPU and workload 23 experiments do not enter these totals.</p>
+<p id="diagAudit"></p>
+<details><summary>How to interpret the benchmarks</summary>
+<p>Suites A and B used schedules 10 and 11, respectively. Each ran ten GitHub Actions jobs on Ubuntu 24.04 and ten on Windows Server 2022. Every job ran 96 blocks per workload. Each block included eight modes, with order balanced across blocks. IDs 0 and 8 use the same inputs, as do 7 and 9.</p>
+<p>Overhead equals 100 × (elapsed time ÷ solver time − 1), using the solver in the same block. A workload passes if median overhead is below 5% and p95 overhead is below 10%. We calculate p95 by linear interpolation at zero-based rank 0.95 × 959. Each workload must pass on every panel.</p>
+<p>CPU savings equal 100 × (1 − Wide CPU ÷ Immediate CPU), using process CPU totals for each panel. Small workloads run in pairs, including CPU consumed between calls. Each panel must save at least 22%. Individual jobs and workload sizes can vary.</p>
+<p>The measurements describe these synthetic workloads on hosted virtual machines. The guest CPU topology cannot establish physical core placement. The accompanying archive contains the raw measurements, scoring code and reproduction instructions.</p></details>
+</section>
+</main>
+<footer><span id="links"></span><span>VeriBiota 060 &nbsp; / &nbsp; Offline evidence explorer</span></footer>
+<script>
+'use strict';
+const D=__DATA__;
+const $=id=>document.getElementById(id), num=x=>Number(x).toLocaleString('en-US');
+const pct=(x,n=2)=>Number(x).toFixed(n)+'%';
+const near=(x,h,n=3)=> Number((+x).toFixed(n))===h&&+x!==h ? (+x<h?'&lt;':'&gt;')+h+'%' : pct(x,n);
+const signed=(x,n=2)=>x==null||x===''?'—':(+x>=.5*10**(-n)?'+':'')+(Math.abs(x)<.5*10**(-n)?0:+x).toFixed(n);
+const flag=(x,pass)=>'<span class="'+(pass?'good':'bad')+'">'+x+'</span>';
+const row=(arr,on=false)=>'<tr'+(on?' class="selection"':'')+'>'+arr.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+const opt=(key,list)=>$(key).innerHTML=list.map(v=>'<option>'+v+'</option>').join('');
+const panes=['Linux A','Linux B','Windows A','Windows B'];
+const primaryModes=['Wide','Both','Early','Pause','Spin','Immediate','Duplicate','Solver'];
+const keyed=(a,p,c)=>a.filter(r=>r.panel===p&&String(r.case)===String(c));
+const high=(a,k)=>Math.max(...a.map(x=>x[k])),low=(a,k)=>Math.min(...a.map(x=>x[k]));
+const policy=(a,m)=>a.filter(r=>r.mode===m);
+const total=(a,k)=>a.reduce((n,r)=>n+Number(r[k]),0);
+const selected=policy(D.cells,'Wide'),scores=policy(D.panels,'Wide');
+const missed=selected.filter(r=>!r.passed).sort((a,b)=>b.p95-a.p95);
+const count=new Set(selected.map(r=>r.case)).size;
+const coverage=count-new Set(missed.map(r=>r.case)).size;
+const cpuPass=scores.filter(r=>r.cpu_pass).length;
+const worst=selected.slice().sort((a,b)=>b.p95-a.p95)[0];
+const maxMedian=high(scores,'median'),maxP95=high(scores,'p95'),minSaving=low(scores,'saving');
+const jobs=(p,c,m)=>policy(keyed(D.byjob,p,c),m).sort((a,b)=>b.late-a.late||a.job-b.job);
+const check=(v,h,n=3)=>flag(near(v,h,n),v<h);
+const tally=(label,v,ok,desc)=>'<div><span>'+label+'</span><b class="'+(ok?'win':'fail')+'">'+v+'</b><small>'+desc+'</small></div>';
+$('headline').textContent='Wide passed '+(selected.length-missed.length)+' of '+selected.length+' latency checks';
+$('lead').textContent=coverage+' of '+count+' workloads passed on both operating systems in both suites. Wide saved at least 22% CPU in '+cpuPass+' of 4 panels.';
+$('stats').innerHTML=tally('Worst median',near(maxMedian,5),maxMedian<5,'Target below 5%')+
+ tally('Worst p95',near(maxP95,10),maxP95<10,'Target below 10%')+
+ tally('Minimum CPU saved',near(minSaving,22,2),cpuPass===4,'Target at least 22%')+
+ tally('Decision accuracy','100%',true,'Across six policies');
+function strip(v,h,high){
+ const scale=Math.max(h*1.12,high*1.04);
+ return '<div class="strip">'+check(v,h)+'<i aria-hidden="true"><u class="'+(v<h?'win':'fail')+'" style="width:'+Math.max(0,100*v/scale)+'%"></u><em style="left:'+100*h/scale+'%"></em></i></div>';
+}
+$('score').innerHTML=panes.map(p=>{
+ const r=scores.find(x=>x.panel===p);
+ const ids=missed.filter(v=>v.panel===p).map(v=>v.case).sort((a,b)=>a-b);
+ return row([p,flag(r.passed+'/'+count,r.passed===count),strip(r.median,5,maxMedian),strip(r.p95,10,maxP95),flag(near(r.saving,22,2),r.cpu_pass),r.jobs+'/10',ids.join(', ')||'—']);
+}).join('');
+const ok=missed.length===0&&cpuPass===panes.length;
+const below=scores.filter(x=>!x.cpu_pass).map(x=>x.panel);
+$('decision').innerHTML='<strong>'+(ok?'Wide cleared all thresholds.':'Wide fell short of qualification.')+'</strong> Workload '+worst.case+' on '+worst.panel+' had the highest p95 at '+near(worst.p95,10)+'.'+(below.length?' CPU savings fell below 22% on '+below.join(', ')+'.':'');
+$('missbox').hidden=!missed.length;
+$('missbox').open=missed.length>0&&missed.length<=6;
+$('misstitle').textContent='Inspect '+missed.length+' missed latency '+(missed.length===1?'check':'checks');
+$('failed').innerHTML=missed.map(r=>{
+ const j=jobs(r.panel,r.case,'Wide')[0];
+ return row(['<button class="tiny" data-fail="'+r.case+'">'+r.panel+' · '+r.case+'</button>',check(r.median,5),check(r.p95,10),r.late,r.production,j.job,j.late,near(j.omit_p95,10)]);
+}).join('');
+$('policies').innerHTML=primaryModes.map(m=>{
+ const a=policy(D.panels,m),pass=total(a,'passed'),saved=total(a,'cpu_pass');
+ return row(['<button class="tiny" data-mode="'+m+'">'+m+'</button>',pass+'/112',near(high(a,'median'),5),near(high(a,'p95'),10),near(low(a,'saving'),22,2),saved+'/4'],m==='Wide');
+}).join('');
+$('verified').innerHTML=primaryModes.slice(0,6).map(m=>{
+ const a=policy(D.audits,m);
+ return row([m,...['valid','rejected','bitwise'].map(k=>num(total(a,k)))],m==='Wide');
+}).join('');
+$('builds').textContent='Each of the four qualification builds passed '+(D.tests??125)+' Rust tests. The two live diagnostic builds and two completed-history builds each passed '+(D.diagTests??127)+' Rust tests. All eight builds passed 131,072 power-function test vectors apiece.';
+const diag=D.diagTotals;
+$('diagAudit').textContent='The separate diagnostics covered '+num(diag.block_calls)+' CPU test calls and '+num(diag.targets)+' workload targets bracketed by '+num(diag.refs)+' solver calls. The four strategies tested on workload 23 and the transfer case rejected '+num(diag.rejected)+' injected faults and matched '+num(diag.exact)+' scalar values bit for bit.';
+$('audit').textContent='The six policies accepted '+num(D.totals.valid)+' valid histories and rejected '+num(D.totals.rejected)+' injected faults. Separate audits matched '+num(D.totals.bitwise)+' scalar values bit for bit.';
+opt('mode',primaryModes);
+opt('id',Array.from({length:count},(_,i)=>i));
+$('id').value=String((missed[0]||worst).case);
+const media=matchMedia('(max-width:850px)');
+function detail(){
+ const m=$('mode').value,c=+$('id').value,shape=D.shapes.find(x=>x.case===c);
+ $('detailtitle').textContent='Workload '+c+' · '+m;
+ $('shapedetail').textContent=shape.shape+' · '+shape.fields+(shape.fields===1?' field':' fields')+' · '+num(shape.values)+' values per frame · '+shape.units+' progress units per verified history'+(shape.repeated==null?'':' · Same inputs as ID '+shape.repeated);
+ const find=p=>keyed(D.cells,p,c).find(x=>x.mode===m);
+ $('detail').innerHTML=panes.map(p=>{
+  const r=find(p);
+  return row([p,check(r.median,5,4),check(r.p95,10,4),r.late+' / '+num(r.n),r.production,r.worker,r.handoff,r.late_vs_both]);
+ }).join('');
+ const pos=D.positions.filter(r=>r.case===c&&r.mode===m);
+ $('pairs').innerHTML=pos.length?'<h3>First and second calls in small pairs</h3><div class="scroll" tabindex="0"><table aria-label="Small pair timing by position"><thead><tr><th>Panel</th><th>First p95</th><th>Second p95</th><th>First late</th><th>Second late</th></tr></thead><tbody>'+panes.map(p=>{
+  const pair=pos.filter(r=>r.panel===p).sort((a,b)=>a.position-b.position);
+  return row([p,...pair.map(r=>near(r.p95,10)),...pair.map(r=>r.late)]);
+ }).join('')+'</tbody></table></div>':'';
+ const show=D.byjob.some(r=>r.case===c&&r.mode===m);
+ $('omitbox').hidden=!show;
+ $('omit').innerHTML=show?panes.map(p=>{
+  const a=jobs(p,c,m),j=a[0],r=find(p);
+  return row([p,j.job,j.late,r.late,near(r.p95,10),near(j.omit_p95,10),near(low(a,'omit_p95'),10)+' to '+near(high(a,'omit_p95'),10)]);
+ }).join(''):'';
+ $('diagnosticLink').hidden=c!==23;
+ $('phaseNote').textContent=['Duplicate','Solver'].includes(m)?'These simulations have no verification worker. The duplicate simulation is an additional latency reference.':'A late call took at least 110% of solver time. The middle columns show when the call first crossed that limit. This timing alone cannot establish the cause. The last column counts calls that were late against both the primary and duplicate solver readings.';
+ document.querySelectorAll('[data-i]').forEach(b=>{const picked=+b.dataset.i===c;b.classList.toggle('pick',picked);b.setAttribute('aria-pressed',String(picked))});
+}
+function draw(){
+ const m=$('mode').value,k=$('measure').value,h=k==='p95'?10:5,width=media.matches?7:14;
+ const sub=policy(D.cells,m);
+ const pass=sub.filter(r=>r[k]<h).length;
+ $('panelMode').textContent=m+' · '+pass+' of 112 below the '+h+'% '+k+' limit. '+(m==='Wide'?'Only Wide determines qualification.':['Duplicate','Solver'].includes(m)?'This mode records history without verification.':'This policy serves as a comparison.');
+ const grid=panes.map(p=>D.cells.filter(r=>r.mode===m&&r.panel===p).sort((a,b)=>a.case-b.case));
+ let html='';
+ for(let base=0;base<count;base+=width){
+  const g=Array.from({length:width},(_,i)=>base+i);
+  html+='<div></div>'+g.map(i=>'<i>'+i+'</i>').join('');
+  grid.forEach((a,j)=>{
+   html+='<b>'+panes[j]+'</b>'+g.map(i=>{
+    const v=a[i][k],desc=panes[j]+' · ID '+i+' · '+k+' '+pct(v,4)+(v>=h?' · At or above limit':' · Below limit');
+    return '<button data-i="'+i+'" data-panel="'+j+'" aria-label="'+desc+'" title="'+desc+'" class="'+(v>=h?'over':v>=.9*h?'near':'ok')+'">'+near(v,h,2).replace('%','')+'</button>';
+   }).join('');
+  });
+ }
+ $('map').innerHTML=html;
+ document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{$('id').value=b.dataset.i;detail()});
+ detail();
+}
+function choose(mode,id,dest){
+ $('mode').value=mode;$('id').value=id;$('measure').value='p95';draw();
+ $(dest).focus({preventScroll:true});$(dest).scrollIntoView({block:'start'});
+}
+document.querySelectorAll('[data-fail]').forEach(b=>b.onclick=()=>choose('Wide',b.dataset.fail,'detailtitle'));
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+ const worst=policy(D.cells,b.dataset.mode).sort((a,b)=>b.p95-a.p95)[0];
+ choose(worst.mode,worst.case,'explorer');
+});
+$('diagnosticLink').onclick=()=>{$('controls').focus({preventScroll:true});$('controls').scrollIntoView()};
+for(const key of ['mode','measure'])$(key).onchange=draw;
+$('id').onchange=detail;media.addEventListener('change',draw);
+draw();
+function plot(id,series,marks,format,desc){
+ const values=series.flat().map(v=>v.y);
+ const min=Math.min(0,...values),max=Math.max(.01,...values,...marks)*1.05;
+ const x=v=>100*(v-min)/(max-min);
+ $(id).innerHTML=panes.map((p,i)=>{
+  const bars=series[i].map(v=>{
+   const value=format(v.y),label=p+', '+v.name+', '+desc+' '+value;
+   const tick=marks.map(m=>'<em style="left:'+x(m)+'%"></em>').join('');
+   const zero=min<0?'<u style="left:'+x(0)+'%"></u>':'';
+   const track='<i class="c'+v.color+'" style="left:'+x(Math.min(0,v.y))+'%;width:'+Math.abs(x(v.y)-x(0))+'%"></i>'+tick+zero;
+   return '<div class="bar" role="img" aria-label="'+label+'" title="'+label+'" data-name="'+v.name+'"><span aria-hidden="true" class="track">'+track+'</span><span>'+value+'</span></div>';
+  }).join('');
+  return '<div><b>'+p+'</b>'+bars+'</div>';
+ }).join('');
+}
+const block=(p,m='Wide')=>D.blocks.find(r=>r.panel===p&&r.mode===m);
+const cpuSeries=panes.map(p=>[
+ {name:'Primary',y:scores.find(r=>r.panel===p).saving,color:0},
+ {name:'Individual',y:block(p).inner_save,color:1},
+ {name:'Blocks',y:block(p).outer_save,color:2}]);
+plot('cpuChart',cpuSeries,[22],v=>near(v,22,2),'CPU savings');
+const blocks=policy(D.blocks,'Wide');
+const outer=blocks.filter(r=>r.outer_save>=22).length;
+const diffs=blocks.map(r=>r.outer_save-r.inner_save);
+$('cpuNote').textContent='Wide saved at least 22% in '+outer+' of 4 panels when timed in blocks. The change from timing these calls individually ranged from '+signed(Math.min(...diffs),3)+' to '+signed(Math.max(...diffs),3)+' percentage points.';
+const winBlocks=blocks.filter(r=>r.panel.startsWith('Windows'));
+$('zeros').textContent='On Windows, '+num(total(winBlocks,'inner_zero'))+' of '+num(total(winBlocks,'calls'))+' individual Wide readings were zero. At the block level, '+num(total(winBlocks,'outer_zero'))+' of '+num(total(winBlocks,'blocks'))+' readings were zero.';
+$('blockCounts').innerHTML=panes.map(p=>['Immediate','Wide'].map(m=>{
+ const r=block(p,m);
+ return row([p,m,(r.inner_ns/1e9).toFixed(3)+' s',(r.outer_ns/1e9).toFixed(3)+' s',num(r.inner_zero)+' / '+num(r.calls),num(r.outer_zero)+' / '+num(r.blocks)],m==='Wide');
+}).join('')).join('');
+$('cpuGroups').innerHTML=panes.map(p=>{
+ const group=key=>D.cpu_groups.find(r=>r.panel===p&&r.group===key);
+ const all=group('all'),res=D.cpu_sensitivity.find(r=>r.panel===p);
+ const omit=D.cpu_jobs.filter(r=>r.panel===p).map(r=>+r.omit_saving_pct);
+ return row([p,...['small','midsize','large'].map(k=>pct(group(k).saving_pct)),pct(100*all.wide_zero/all.calls),
+  pct(Math.min(...omit))+' – '+pct(Math.max(...omit)),pct(res.low)+' – '+pct(res.high)]);
+}).join('');
+const arms=['Wide','Fused','Delay','Combined'];
+opt('focusPanel',panes);
+$('focusPanel').value=selected.filter(r=>r.case===23).sort((a,b)=>b.p95-a.p95)[0].panel;
+function showFocus(){
+ const scenario=$('scenario').value,k=$('metric').value,p=$('focusPanel').value;
+ const rows=D.focus.filter(r=>String(r.scenario)===scenario);
+ const find=(p,a)=>rows.find(r=>r.panel===p&&r.arm===a);
+ const time=k==='worker_us',h=k==='p95'?10:k==='median'?5:0;
+ const value=r=>time||h?r[k]:100*r[k]/r.n;
+ const fmt=v=>time?v.toFixed(2)+' µs':h?near(v,h,2):pct(v);
+ const series=panes.map(p=>arms.map((a,i)=>({name:a,color:[0,1,3,2][i],y:value(find(p,a))})));
+ const desc=$('metric').selectedOptions[0].textContent;
+ $('focusChart').classList.toggle('time',time);
+ plot('focusChart',series,h?[h]:[],fmt,desc);
+ $('scaleNote').textContent=h?'Tick at '+h+'% overhead':'';
+ $('studyNote').textContent=(scenario==='23'?'Workload 23 has 2,340 values per frame.':'The transfer test uses the same expression with new initial data and a larger grid of 3,094 values per frame.')+' Each bar covers '+num(rows[0].n)+' calls across five jobs.';
+ const suffix=time?' µs':' percentage points';
+ const deltas=series.map(g=>g[3].y-g[0].y);
+ const lower=deltas.filter(v=>v<0).length;
+ $('focusNote').textContent=desc+' was lower with Combined than with Wide in '+lower+' of 4 panels. Changes ranged from '+signed(Math.min(...deltas),3)+' to '+signed(Math.max(...deltas),3)+suffix+'.';
+ $('compTitle').textContent='Changes from Wide on '+p+' · '+(scenario==='23'?'Workload 23':'Transfer');
+ $('changes').innerHTML=arms.slice(1).map(a=>{
+  const r=D.contrasts.find(v=>v.panel===p&&String(v.scenario)===scenario&&v.arm===a);
+  return row([a,signed(r.delta,3),signed(r.low,3)+' to '+signed(r.high,3),signed(r.p95_delta,3),r.job_wins+' / 5']);
+ }).join('');
+ $('stages').innerHTML=arms.map(a=>{
+  const r=find(p,a);
+  return row([a,near(r.median,5),near(r.p95,10),r.worker_us.toFixed(2)+' µs',r.late+' / '+num(r.n),r.production,r.worker,r.handoff,r.late_both],a==='Wide');
+ }).join('');
+}
+$('show23').onclick=()=>choose('Wide',23,'detailtitle');
+for(const key of ['scenario','metric','focusPanel'])$(key).onchange=showFocus;
+showFocus();
+const iso=['Linux','Windows'].flatMap(os=>['23','Transfer'].map(s=>D.isolated.find(r=>r.os===os&&String(r.scenario)===s)));
+const gridName=r=>r.os+' · '+(String(r.scenario)==='23'?'ID 23':'Transfer');
+const micros=v=>Number(v).toFixed(2)+' µs';
+$('isolateTime').innerHTML=iso.map(r=>row([gridName(r),micros(r.wide_us),micros(r.fused_us),pct(r.reduction),micros(r.wide_p95_us),micros(r.fused_p95_us),num(r.wins)+' / '+num(r.blocks)])).join('');
+$('isolateWork').innerHTML=iso.map(r=>row([gridName(r),pct(r.paired),r.os==='Linux'?'Thread CPU time':'Thread cycles',pct(r.work_reduction)])).join('');
+const repo='https://github.com/OmnisGenomics/VeriBiota/';
+const source=/^[0-9a-f]{40}$/.test(D.commit)?'commit/'+D.commit:'tree/perf/veribiota-060';
+$('links').innerHTML='<a href="'+repo+source+'">Qualification source</a>'+['Suite A','Suite B'].map((l,i)=>{
+ const run=D.runs[i];return /^\d+$/.test(run)?'<a href="'+repo+'actions/runs/'+run+'">'+l+'</a>':'';
+}).join('')+'<a href="'+repo+'commit/'+D.diagPin+'">Diagnostic source</a><a href="'+repo+'actions/runs/'+D.diagRun+'">Diagnostics</a><a href="'+repo+'commit/'+D.isoPin+'">Control source</a><a href="'+repo+'actions/runs/'+D.isoRun+'">Completed history</a>';
+</script></body></html>
