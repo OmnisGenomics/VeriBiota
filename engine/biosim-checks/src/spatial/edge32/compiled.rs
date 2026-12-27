@@ -490,6 +490,232 @@ impl Tape {
                     };
                 }
             }
+            // VERIBIOTA-061. Recognize whole validated postfix programs.
+            // A logical coefficient plane is indexed by k, even when the
+            // current state points into a wrapping three-plane buffer.
+            let src = |id:&usize| {
+                let at=id.checked_mul(input)?.checked_mul(size)?.checked_add(pos)?;
+                state.get(at..at.checked_add(size)?)
+            };
+            let plane = |v:&[f64]| -> Option<usize> {
+                let at=k.checked_mul(size)?;
+                (at.checked_add(size)? <= v.len()).then_some(at)
+            };
+            let zero=_mm256_setzero_pd();
+            let sign=_mm256_set1_pd(-0.);
+            let max=_mm256_set1_pd(f64::MAX);
+            // Each input pointer below points to a checked slice of 'size'
+            // elements. Rewriting the final partial vector is safe because
+            // inputs are immutable and disjoint from the output.
+            macro_rules! lanes {
+                ([$($name:ident),*], $i:ident, $bad:ident, $body:expr) => {{
+                    $(let $name=src($name)?.as_ptr();)*
+                    let out=out.get_mut(..size)?;
+                    FUSED060.with(|v|v.set(Some(hits+1)));
+                    let mut $bad=zero;
+                    let mut end=0usize;
+                    while end<size {
+                        let $i=end.min(size-4);
+                        let value=$body;
+                        $bad=_mm256_or_pd($bad,_mm256_cmp_pd::<_CMP_NLE_UQ>(_mm256_andnot_pd(sign,value),max));
+                        if !rate.reversible {
+                            $bad=_mm256_or_pd($bad,_mm256_cmp_pd::<_CMP_LT_OQ>(value,zero));
+                        }
+                        _mm256_storeu_pd(out.as_mut_ptr().add($i),value);
+                        end=$i+4;
+                    }
+                    return (_mm256_movemask_pd($bad)==0).then_some(());
+                }}
+            }
+            // Check *every* intermediate instruction before using the final
+            // quotient. In particular an infinite denominator can hide an
+            // overflow by producing a finite result.
+            macro_rules! checked {
+                ($bad:ident,$expr:expr)=>{{
+                    let v=$expr;
+                    $bad=_mm256_or_pd($bad,_mm256_cmp_pd::<_CMP_NLE_UQ>(_mm256_andnot_pd(sign,v),max));
+                    v
+                }}
+            }
+            macro_rules! load { ($ptr:ident,$i:ident)=>{_mm256_loadu_pd($ptr.add($i))} }
+            macro_rules! constant { ($c:ident)=>{_mm256_set1_pd(*$c)} }
+            macro_rules! power {
+                ($x:expr,$p:ident)=>{{
+                    let x=$x;
+                    let sq=_mm256_mul_pd(x,x);
+                    match *$p {
+                        1=>x,
+                        2=>sq,
+                        3=>_mm256_mul_pd(sq,x),
+                        4=>_mm256_mul_pd(sq,sq),
+                        5=>_mm256_mul_pd(_mm256_mul_pd(sq,sq),x),
+                        p=>{
+                            let p=p as u32;
+                            let mut v=x;
+                            for bit in (0..p.ilog2()).rev() {
+                                v=_mm256_mul_pd(v,v);
+                                if p & (1 << bit)!=0 {v=_mm256_mul_pd(v,x);}
+                            }
+                            v
+                        }
+                    }
+                }}
+            }
+            // The tape compiler already validates ordered exponents in 1..=32.
+            // Keep operand order exactly as encoded, including products that
+            // use the field on the left instead of the coefficient.
+            match rate.program.as_slice() {
+                [Constant(a),Read(x),Mul] =>
+                    lanes!([x],i,bad,_mm256_mul_pd(constant!(a),load!(x,i))),
+                [Read(x),Constant(a),Mul] =>
+                    lanes!([x],i,bad,_mm256_mul_pd(load!(x,i),constant!(a))),
+                [Field(a),Read(x),Mul] => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x],i,bad,_mm256_mul_pd(load!(coeff,i),load!(x,i)))
+                }
+                [Constant(a),Read(x),Mul,Read(y),Mul] =>
+                    lanes!([x,y],i,bad,{
+                        let left=checked!(bad,_mm256_mul_pd(constant!(a),load!(x,i)));
+                        _mm256_mul_pd(left,load!(y,i))
+                    }),
+                [Constant(a),Read(x),Read(y),Sub,Mul] =>
+                    lanes!([x,y],i,bad,{
+                        let d=checked!(bad,_mm256_sub_pd(load!(x,i),load!(y,i)));
+                        _mm256_mul_pd(constant!(a),d)
+                    }),
+                [Constant(a),Read(x),Read(y),Mul,Read(z),Constant(b),Mul,Sub,Mul] =>
+                    lanes!([x,y,z],i,bad,{
+                        let prod=checked!(bad,_mm256_mul_pd(load!(x,i),load!(y,i)));
+                        let back=checked!(bad,_mm256_mul_pd(load!(z,i),constant!(b)));
+                        let d=checked!(bad,_mm256_sub_pd(prod,back));
+                        _mm256_mul_pd(constant!(a),d)
+                    }),
+                [Field(a),Read(x),Mul,Constant(b),Read(y),Add,Div] => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x,y],i,bad,{
+                        let num=checked!(bad,_mm256_mul_pd(load!(coeff,i),load!(x,i)));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),load!(y,i)));
+                        _mm256_div_pd(num,den)
+                    })
+                }
+                [Constant(a),Read(x),Power(p),Mul,Constant(b),Read(y),Add,Div]
+                    if (1..=32).contains(p) =>
+                    lanes!([x,y],i,bad,{
+                        let raised=checked!(bad,power!(load!(x,i),p));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),raised));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),load!(y,i)));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Field(a),Read(x),Power(p),Mul,Constant(b),Read(y),Add,Div]
+                    if (1..=32).contains(p) => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x,y],i,bad,{
+                        let raised=checked!(bad,power!(load!(x,i),p));
+                        let num=checked!(bad,_mm256_mul_pd(load!(coeff,i),raised));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),load!(y,i)));
+                        _mm256_div_pd(num,den)
+                    })
+                }
+                [Constant(a),Read(x),Read(y),Mul,Mul,Constant(b),Read(z),Add,Div] =>
+                    lanes!([x,y,z],i,bad,{
+                        let prod=checked!(bad,_mm256_mul_pd(load!(x,i),load!(y,i)));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),load!(z,i)));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Constant(a),Read(x),Power(p),Mul,Constant(b),Read(y),Power(q),Add,Div]
+                    if x==y && p==q && (1..=32).contains(p) =>
+                    lanes!([x],i,bad,{
+                        let prod=checked!(bad,power!(load!(x,i),p));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),prod));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Constant(a),Read(x),Read(y),Mul,Read(z),Mul,Mul,
+                 Constant(b),Read(xx),Read(yy),Mul,Read(zz),Mul,Add,Div]
+                    if x==xx && y==yy && z==zz =>
+                    lanes!([x,y,z],i,bad,{
+                        let xy=checked!(bad,_mm256_mul_pd(load!(x,i),load!(y,i)));
+                        let prod=checked!(bad,_mm256_mul_pd(xy,load!(z,i)));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),prod));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Field(a),Constant(b),Read(x),Mul,Power(p),Mul,Constant(c),Read(y),Add,Div]
+                    if (1..=32).contains(p) => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x,y],i,bad,{
+                        let scale=checked!(bad,_mm256_mul_pd(constant!(b),load!(x,i)));
+                        let prod=checked!(bad,power!(scale,p));
+                        let num=checked!(bad,_mm256_mul_pd(load!(coeff,i),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),load!(y,i)));
+                        _mm256_div_pd(num,den)
+                    })
+                }
+                [Field(a),Read(x),Constant(b),Mul,Power(p),Mul,Constant(c),Read(y),Add,Div]
+                    if (1..=32).contains(p) => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x,y],i,bad,{
+                        let scale=checked!(bad,_mm256_mul_pd(load!(x,i),constant!(b)));
+                        let prod=checked!(bad,power!(scale,p));
+                        let num=checked!(bad,_mm256_mul_pd(load!(coeff,i),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),load!(y,i)));
+                        _mm256_div_pd(num,den)
+                    })
+                }
+                [Constant(a),Constant(b),Read(x),Read(y),Add,Mul,Power(p),Mul]
+                    if (1..=32).contains(p) =>
+                    lanes!([x,y],i,bad,{
+                        let sum=checked!(bad,_mm256_add_pd(load!(x,i),load!(y,i)));
+                        let scale=checked!(bad,_mm256_mul_pd(constant!(b),sum));
+                        let prod=checked!(bad,power!(scale,p));
+                        _mm256_mul_pd(constant!(a),prod)
+                    }),
+                [Constant(a),Read(x),Mul,Power(p),Constant(c),Constant(b),Read(y),Mul,Power(q),Add,Div]
+                    if a.to_bits()==b.to_bits() && x==y && p==q && (1..=32).contains(p) =>
+                    lanes!([x],i,bad,{
+                        let scale=checked!(bad,_mm256_mul_pd(constant!(a),load!(x,i)));
+                        let num=checked!(bad,power!(scale,p));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),num));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Field(a),Read(x),Mul,Constant(c),Read(y),Read(z),Mul,Add,Div] => {
+                    let coeff=a.as_ptr().add(plane(a)?);
+                    lanes!([x,y,z],i,bad,{
+                        let num=checked!(bad,_mm256_mul_pd(load!(coeff,i),load!(x,i)));
+                        let prod=checked!(bad,_mm256_mul_pd(load!(y,i),load!(z,i)));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),prod));
+                        _mm256_div_pd(num,den)
+                    })
+                }
+                [Constant(a),Read(x),Read(y),Sub,Mul,Constant(b),Read(z),Add,Div] =>
+                    lanes!([x,y,z],i,bad,{
+                        let d=checked!(bad,_mm256_sub_pd(load!(x,i),load!(y,i)));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),d));
+                        let den=checked!(bad,_mm256_add_pd(constant!(b),load!(z,i)));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Constant(a),Read(x),Constant(b),Mul,Power(p),Mul,Constant(c),Read(y),Constant(d),Mul,Add,Div]
+                    if x==y && b.to_bits()==d.to_bits() && (1..=32).contains(p) =>
+                    lanes!([x],i,bad,{
+                        let scale=checked!(bad,_mm256_mul_pd(load!(x,i),constant!(b)));
+                        let prod=checked!(bad,power!(scale,p));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),scale));
+                        _mm256_div_pd(num,den)
+                    }),
+                [Constant(a),Constant(b),Read(x),Read(y),Add,Mul,Power(p),Mul,Constant(c),Read(z),Add,Div]
+                    if (1..=32).contains(p) =>
+                    lanes!([x,y,z],i,bad,{
+                        let sum=checked!(bad,_mm256_add_pd(load!(x,i),load!(y,i)));
+                        let scale=checked!(bad,_mm256_mul_pd(constant!(b),sum));
+                        let prod=checked!(bad,power!(scale,p));
+                        let num=checked!(bad,_mm256_mul_pd(constant!(a),prod));
+                        let den=checked!(bad,_mm256_add_pd(constant!(c),load!(z,i)));
+                        _mm256_div_pd(num,den)
+                    }),
+                _=>{}
+            }
         }
         let mut end=0;
         let zero=_mm256_setzero_pd();
@@ -605,5 +831,88 @@ mod tests060 {
         assert!(run(&negative,&state,n,1,0,1).is_some());
         negative.program.swap(1,2);
         assert!(run(&negative,&state,n,1,0,0).is_some());
+    }
+    #[test]
+    fn fused_programs_and_coefficient_planes() {
+        if !is_x86_feature_detected!("avx2"){return;}
+        for n in [64usize,65,66,67,127,130,577] {
+            // Logical plane 4 lies at slot 1 of a three-plane state ring.
+            let state:Vec<_>=(0..9*n).map(|i|0.01+((i*239)%1024) as f64/1153.).collect();
+            let coeff=||Field((0..5*n).map(|i|0.05+((i*173)%4096) as f64/6509.).collect());
+            use Instruction::{Constant as C,Read as R,Power as P};
+            let programs=vec![
+                vec![C(0.7),R(1),Mul],vec![R(0),C(0.3),Mul],vec![coeff(),R(2),Mul],
+                vec![C(0.8),R(1),Mul,R(0),Mul],vec![C(0.65),R(2),R(1),Sub,Mul],
+                vec![C(0.42),R(2),R(0),Mul,R(1),C(0.55),Mul,Sub,Mul],
+                vec![coeff(),R(1),Mul,C(0.3),R(0),Add,Div],
+                vec![C(0.8),R(2),P(4),Mul,C(0.02),R(1),Add,Div],
+                vec![coeff(),R(1),P(3),Mul,C(0.13),R(0),Add,Div],
+                vec![C(0.7),R(2),R(0),Mul,Mul,C(0.1),R(1),Add,Div],
+                vec![C(0.52),R(1),P(2),Mul,C(0.2),R(1),P(2),Add,Div],
+                vec![C(0.5),R(0),R(1),Mul,R(2),Mul,Mul,C(0.1),R(0),R(1),Mul,R(2),Mul,Add,Div],
+                vec![coeff(),C(0.3),R(1),Mul,P(5),Mul,C(0.22),R(2),Add,Div],
+                vec![coeff(),R(2),C(0.6),Mul,P(7),Mul,C(0.2),R(0),Add,Div],
+                vec![C(0.1),C(0.9),R(1),R(0),Add,Mul,P(9),Mul],
+                vec![C(0.33),R(2),Mul,P(17),C(0.2),C(0.33),R(2),Mul,P(17),Add,Div],
+                vec![coeff(),R(0),Mul,C(0.42),R(2),R(1),Mul,Add,Div],
+                vec![C(0.6),R(2),R(1),Sub,Mul,C(0.7),R(0),Add,Div],
+                vec![C(0.3),R(1),C(0.4),Mul,P(3),Mul,C(0.8),R(1),C(0.4),Mul,Add,Div],
+                vec![C(0.4),C(0.6),R(1),R(0),Add,Mul,P(4),Mul,C(0.1),R(2),Add,Div],
+            ];
+            for program in programs {
+                let rate=Rate{program,changes:vec![(0,-1.)],reversible:true};
+                let mut tape=Tape::build(&rate).unwrap();
+                tape.use_ordered_powers();
+                tape.share(&rate);
+                let mut slots=vec![[0.;64];40];
+                let mut reference=vec![0.;n];
+                let mut fused=vec![0.;n];
+                fuse060(false);
+                unsafe {tape.values050(&rate,&state,&mut reference,n,n,4,3,&mut slots)}.unwrap();
+                fuse060(true);
+                unsafe {tape.values050(&rate,&state,&mut fused,n,n,4,3,&mut slots)}.unwrap();
+                assert_eq!(hits060(),1);
+                fuse060(false);
+                assert!(fused.iter().zip(&reference).all(|(x,y)|x.to_bits()==y.to_bits()));
+            }
+        }
+    }
+    #[test]
+    fn fused_domain_and_hidden_invalids() {
+        if !is_x86_feature_detected!("avx2"){return;}
+        let n=69;
+        let mut input=vec![1.;2*n];
+        let mut reaction=Rate{program:vec![Constant(0.47),Read(0),Read(1),Sub,Mul],
+            changes:vec![(0,-1.)],reversible:false};
+        input[2*n-1]=2.;
+        assert!(run(&reaction,&input,n,1,0,1).is_none());
+        reaction.reversible=true;
+        assert!(run(&reaction,&input,n,1,0,1).is_some());
+        // A finite numerator divided by infinity could otherwise look valid.
+        reaction.program=vec![Constant(0.25),Read(0),Power(4),Mul,Constant(f64::MAX),Read(1),Add,Div];
+        input[2*n-1]=f64::MAX;
+        assert!(run(&reaction,&input,n,1,0,1).is_none());
+        let mut field=vec![0.61;n];field[n-1]=f64::NAN;
+        reaction.program=vec![Field(field),Read(0),Mul];
+        assert!(run(&reaction,&input,n,1,0,1).is_none());
+        input[n-1]=f64::MAX;
+        reaction.program=vec![Constant(0.),Read(0),Power(9),Mul,Constant(0.25),Read(1),Add,Div];
+        assert!(run(&reaction,&input,n,1,0,1).is_none());
+    }
+    #[test]
+    fn distinct_denominator_falls_back() {
+        if !is_x86_feature_detected!("avx2"){return;}
+        let n=67;
+        let state:Vec<_>=(0..n*2).map(|i|i as f64/83.).collect();
+        for program in [
+            vec![Constant(0.4),Read(1),Power(3),Mul,Constant(0.5),Read(0),Power(3),Add,Div],
+            vec![Constant(0.4),Read(0),Power(3),Mul,Constant(0.5),Read(0),Power(4),Add,Div],
+            vec![Constant(0.5),Read(1),Constant(0.51),Mul,Power(2),Mul,Constant(0.5),Read(1),Constant(0.52),Mul,Add,Div],
+            vec![Constant(0.),Read(0),Mul,Power(3),Constant(0.25),Constant(-0.),Read(0),Mul,Power(3),Add,Div],
+            vec![Read(0),Read(1),Mul,Constant(0.8),Add]
+        ] {
+            let r=Rate{program,changes:vec![(0,-1.)],reversible:false};
+            assert!(run(&r,&state,n,1,0,0).is_some());
+        }
     }
 }
