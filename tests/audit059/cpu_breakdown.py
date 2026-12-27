@@ -4,6 +4,7 @@ from collections import Counter
 from math import gcd, prod
 from pathlib import Path
 from random import Random
+from statistics import median,quantiles
 from zipfile import ZipFile
 ROOT=Path(__file__).resolve().parent
 NAMES={2:'immediate',4:'wide',5:'early',6:'both',7:'pause'}
@@ -14,10 +15,18 @@ def raw(w,os,j):
     data={g:Counter() for g in GROUPS}
     data.update({c:Counter() for c in range(28)})
     step=0
+    seen={c:[] for c in range(28)}
     with ZipFile(path) as z:
         for line in z.open(f'part-{j}.jsonl'):
             r=json.loads(line)
             assert r[0]==j and r[12]==w+8
+            solver=r[7][0][0]
+            a=r[7][6]
+            end=a[0]
+            prod_end=end-a[1]
+            phase=('timely' if 10*end<11*solver else 'production' if 10*prod_end>=11*solver else
+                   'worker' if 10*(a[5]+a[8])>=11*solver else 'handoff')
+            seen[r[9]].append((phase,10*a[8]>=11*solver,max(0,a[5]-a[10]),a[8],solver,a[1]))
             size=prod(r[1])*r[2]
             c=r[9]
             name='large' if size>32768 else ('midsize' if size>16384 else 'small')
@@ -30,7 +39,17 @@ def raw(w,os,j):
             for key in (name,'all',c):data[key].update(item)
     assert data['all']['calls']==2688
     assert data['all']==sum((data[g] for g in GROUPS[1:]),Counter())
-    return data,step,r[3]
+    return data,step,r[3],seen
+
+def span_row(tag,case,job,observations):
+    worker=[a for a in observations if a[0]=='worker']
+    counts=Counter(a[0] for a in observations)
+    return dict(panel=tag,case=case,job=job,n=len(observations),production=counts['production'],
+        worker=counts['worker'],handoff=counts['handoff'],timely=counts['timely'],
+        worker_over=sum(a[1] for a in worker),all_over=sum(a[1] for a in observations),
+        worker_receipt_us=median(a[2] for a in worker)/1000 if worker else '',
+        worker_remaining_us=median(a[5] for a in worker)/1000 if worker else '',
+        worker_span_p95=quantiles([100*(a[3]-a[4])/a[4] for a in observations],n=100,method='inclusive')[94])
 
 def saving(group,key='both'):
     base=group['immediate']
@@ -61,28 +80,40 @@ def panel(w,system):
     results=[raw(w,system,j) for j in range(10)]
     total={k:sum((r[0][k] for r in results),Counter()) for k in results[0][0]}
     jobs=[]
-    for j,(data,gcd_ns,backend) in enumerate(results):
+    spans=[span_row(tag,c,'all',[a for r in results for a in r[3][c]]) for c in range(28)]
+    for j,(data,gcd_ns,backend,seen) in enumerate(results):
+        spans.extend(span_row(tag,c,j,seen[c]) for c in range(28))
         rest=total['all']-data['all']
         jobs.append(dict(panel=tag,job=j,isa=backend,observed_gcd_ns=gcd_ns,**describe(data['all']),
                     omit_saving_pct=saving(rest),omit_pass=int(100*rest['both']<=78*rest['immediate'])))
     groups=[dict(panel=tag,group=g,**describe(total[g])) for g in total]
     sensitivity=dict(panel=tag,**draws([r[0]['all'] for r in results],59050+2*w+(os=='Windows')))
-    return groups,jobs,sensitivity
+    return groups,jobs,sensitivity,spans
 
 def main():
     assert __debug__
     with (ROOT/'panels.csv').open(newline='') as f:
         check={r['panel']:r for r in csv.DictReader(f) if r['mode']=='Both'}
-    jobs,groups,draws_all=[],[],[]
+    jobs,groups,draws_all,spans=[],[],[],[]
     for w in (0,1):
         for system in ('ubuntu-24.04','windows-2022'):
-            rows,js,sens=panel(w,system)
+            rows,js,sens,phase=panel(w,system)
+            spans.extend(phase)
             totals=rows[0]
             q=check[totals['panel']]
             assert int(q['cpu_ns'])==totals['both_ns'] and int(q['immediate_ns'])==totals['immediate_ns']
             assert abs(float(q['saving'])-totals['saving_pct'])<1e-10
             assert sum(j['immediate_ns'] for j in js)==totals['immediate_ns']
             jobs.extend(js);groups.extend(rows);draws_all.append(sens)
+    with (ROOT/'workloads.csv').open(newline='') as f:
+        original={(r['panel'],int(r['case'])):r for r in csv.DictReader(f) if r['mode']=='Both'}
+    for r in spans:
+        if r['job']=='all':
+            row=original[r['panel'],r['case']]
+            for key in ['n','production','worker','handoff']:
+                assert int(row[key])==r[key]
+    with (ROOT/'stages.csv').open('w',newline='',encoding='utf8') as f:
+        w=csv.DictWriter(f,fieldnames=spans[0]);w.writeheader();w.writerows(spans)
     for label,rows in [('jobs',jobs),('groups',groups),('sensitivity',draws_all)]:
         with (ROOT/('cpu_'+label+'.csv')).open('w',newline='',encoding='utf8') as f:
             w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
