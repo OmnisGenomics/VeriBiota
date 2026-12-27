@@ -1,0 +1,7 @@
+# VERIBIOTA-068 • Independent replay cost
+
+Use the 067 matrix and process CPU gates. Arm 5 Ahead is the candidate. Require 16 primary timing passes (median below 5%, linear p95 below 10% versus Solver), eight two-workload CPU groups with at least 22% savings versus Immediate, and zero wrong decisions. Also target 46% verifier thread CPU savings versus Immediate across primary workloads per OS. Use all ten jobs per OS, 24 balanced blocks of 32 calls per arm per case per job. Report sibling placements separately. Keep integration on hold.
+
+Start asynchronously. Ahead retains the Handshake delivery paths and permits up to two pending independently generated frames per request. Copy pending states into a private ring. Never read unpublished producer data, evict unverified states or allow a verdict before draining all frames. Keep exact audits and first, direct and fallback fault tests. Compare against Fused and Handshake. Arms 6 and 7 instrument Fused and Ahead separately from qualification.
+
+After each case with load removed run 35 rotations on the identical completed history. Measure Immediate, Fused and Ahead with and without phase probes. A seventh generator-only diagnostic consumes all states via black_box and issues no acceptance decision. Separate scheduled work in publication waits and comparisons. The remainder includes replay, copies and probe overhead. Keep all diagnostics outside timing, process CPU and live correctness totals. Use Linux thread CPU nanoseconds and Windows thread cycles for work counters. Use thread CPU time for the 46% test.
