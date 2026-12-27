@@ -1,0 +1,7 @@
+# VERIBIOTA-062 · Frozen replication
+
+Replicate the VERIBIOTA-061 Fused policy at 2da9c3cbd185210a2fd4ab7ee0be7f449c021d1f, with the unmodified Rust engine and qualification harness. Fused remains the sole primary strategy. The paired reference is Wide in the same blocks. No switching, selective retries or dropped measurements.
+
+Use three new schedules 14, 15 and 16 (A, B and C). Use ten GitHub-hosted jobs per OS and schedule, the original 28 synthetic workloads and 96 calls per workload per mode per job. Retain the scheduling, primary eight modes, CPU accounting, seed rules, audit paths and fault tests exactly. Each score combines 960 ratios. Each of 168 Fused workload and panel combinations must have a median strictly below 5% and a linearly interpolated p95 strictly below 10% relative to the same-block solver. Require at least 22% aggregate process CPU savings against Immediate in each of the six panels. Require all valid and fault verdicts correct, all bitwise audits exact and full coverage of the 061 fusion paths. Use unrounded scores. Pairwise and resampling analyses are descriptive.
+
+Report robustness separately using new dimensions and expressions, including fallback coverage, and sustained and contended repeats on 22 and 23. Define the design and thresholds in the study commit before any extra timings. No pooling of this evidence into the frozen score. Require the original thresholds on each test group for an unrestricted recommendation. Retain production hold during testing.
