@@ -987,3 +987,5 @@ fn study060(){
         }
     }
 }
+
+mod isolation;

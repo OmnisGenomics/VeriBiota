@@ -1,0 +1,38 @@
+name: Completed history control 060
+on:
+  push:
+    branches: [perf/veribiota-060-isolated]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check original benchmark
+        run: python -c "import subprocess; digest=subprocess.check_output(['git','rev-parse','HEAD:engine/biosim-checks/src/spatial/runtime055.rs'],text=True).strip(); print('FROZEN',digest); assert digest=='552d3852dca985d1407eb7704927dab566d06ad4'"
+      - name: Pin candidate module
+        run: python -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('engine/biosim-checks/src/spatial/runtime058.rs').read_text(encoding='utf8').encode()).hexdigest(); print('CANDIDATE',h); assert h=='79ed53154526eaf5d4a8d3050254378ed1104dab5f2ef0be99f698acd5f87354'"
+      - name: Pin diagnostic code
+        run: python -c "import hashlib,pathlib; f=lambda p:hashlib.sha256(pathlib.Path('engine/biosim-checks/src/spatial/'+p).read_text(encoding='utf8').encode()).hexdigest(); h=f('runtime060.rs'); c=f('edge32/compiled.rs'); print('STUDY060',h,c); assert h=='f9216e8cd311991c2d7f9b7ef17070facc7d82b52c4065c6020f99da1a6f3548' and c=='98fd0fd61a5c3fe7e457a3fa8a899e745a6f650cb73b79ebd366a1f9f72f4a52'"
+      - name: Pin completed history test
+        run: python -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('engine/biosim-checks/src/spatial/runtime060/isolation.rs').read_text(encoding='utf8').encode()).hexdigest(); print('READY060',h); assert h=='b4018535464e3e71556ca97485930c8a6d58afdf2850f880f46a9e52defad388'"
+      - run: cargo test --release --locked --lib
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit034/oracle.py
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::edge32::power::tests::exact_oracle --nocapture
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::runtime060::isolation::complete_history --nocapture
+        working-directory: engine/biosim-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: complete-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/complete.jsonl
+            engine/biosim-checks/oracle.json
+          if-no-files-found: error
