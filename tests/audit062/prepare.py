@@ -41,5 +41,5 @@ if __name__=='__main__':
     content=generate(base)
     target=base.with_name('runtime062.rs')
     target.write_text(content,encoding='utf8',newline='\n')
-    assert sha256(content.encode()).hexdigest()=='3c96f536568cd49fa8624376fed20c7c4dd4344456ccf42d79b2a2ae80c284f1'
+    assert sha256(content.encode()).hexdigest()=='26305213f5a2a84a95bd7325690881b193d12fea70d79a4ad7da5cdd2d06b62c'
     print('STUDY062',sha256(content.encode()).hexdigest())

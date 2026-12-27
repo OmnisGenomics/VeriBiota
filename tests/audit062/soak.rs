@@ -9,6 +9,8 @@ fn background(){
     let start=Instant::now();
     let base=cpu();
     let mut bursts=0u64;
+    let mut active_ns=0u64;
+    let scheduled=producer_counter();
     std::fs::write("ready062",b"ready").unwrap();
     loop {
         let begin=Instant::now();
@@ -16,14 +18,16 @@ fn background(){
             for _ in 0..512 {state=state.wrapping_mul(1664525).wrapping_add(1013904223);}
             std::hint::black_box(state);
         }
+        active_ns+=begin.elapsed().as_nanos() as u64;
         bursts+=1;
         std::thread::sleep(std::time::Duration::from_millis(15));
         if std::path::Path::new("stop062").exists() {break;}
         assert!(start.elapsed().as_secs()<240);
     }
+    let work=producer_counter()-scheduled;
     let used=cpu()-base;
     let wall=start.elapsed().as_nanos() as u64;
-    std::fs::write("usage062",json!([pin,used,wall,bursts]).to_string()).unwrap();
+    std::fs::write("usage062",json!([pin,used,wall,bursts,work,active_ns]).to_string()).unwrap();
 }
 
 fn competing(mask:usize)->std::process::Child {
@@ -39,11 +43,14 @@ fn competing(mask:usize)->std::process::Child {
     child
 }
 
-fn finish_load(mut child:std::process::Child)->[u64;4]{
+fn finish_load(mut child:std::process::Child)->[u64;6]{
     std::fs::write("stop062",b"stop").unwrap();
     assert!(child.wait().unwrap().success());
-    let data:[u64;4]=serde_json::from_slice(&std::fs::read("usage062").unwrap()).unwrap();
-    assert!(data[1]>0 && data[2]>0 && data[3]>0);
+    let data:[u64;6]=serde_json::from_slice(&std::fs::read("usage062").unwrap()).unwrap();
+    // Short bursts can be missed by the process CPU counter.
+    // Require independently measured thread work and complete bursts.
+    assert!(data[2]>0 && data[3]>0 && data[4]>0 && data[5]>=5_000_000*data[3] && data[5]<=data[2],
+            "load accounting {data:?}");
     for name in ["ready062","stop062","usage062"]{std::fs::remove_file(name).unwrap();}
     data
 }
@@ -124,7 +131,7 @@ fn soak(){
                 rejected[idx]+=1;
             }
         }
-        let load=pressure.map(finish_load).unwrap_or([0;4]);
+        let load=pressure.map(finish_load).unwrap_or([0;6]);
         writeln!(out,"{}",json!(["case",id,condition,digest,replay_hash,elapsed,load,exact,rejected])).unwrap();
         for row in rows {writeln!(out,"{}",json!(row)).unwrap();}
         out.flush().unwrap();

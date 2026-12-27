@@ -1,7 +1,7 @@
-name: Transfer and contention 062
+name: Transfer and contention 062 with duty checks
 on:
   push:
-    branches: [perf/veribiota-062-study]
+    branches: [perf/veribiota-062-duty]
 permissions:
   contents: read
 jobs:
@@ -64,6 +64,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: ./runtime055.exe --ignored --exact spatial::runtime062::soak --nocapture
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: results-${{ matrix.os }}-${{ matrix.shard }}
           path: |

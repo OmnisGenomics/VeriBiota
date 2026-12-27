@@ -15,3 +15,9 @@ Within each condition and case run a continuous series without requested rest. W
 ## Interpretation
 
 Require zero incorrect decisions and zero bitwise discrepancies. Require median overhead below 5% and p95 below 10% on every Fused workload within each panel, with the original exact comparisons and interpolation. Require process CPU savings of at least 22% relative to Immediate per OS in transfer, and per OS and condition across 22 and 23 in stress. These two small workloads have a different CPU mix from the original 28. Report the reduced mix separately. Retain every job. Hold integration throughout.
+
+## Technical rerun declared before replacement measurements
+
+The [first auxiliary run](https://github.com/OmnisGenomics/VeriBiota/actions/runs/52047169495) had a Windows harness failure. A compound assertion required a positive process CPU delta, elapsed time and burst count for the external process. The background loop executes at least once and waits at least 15 ms. The original failure log did not print the three values. A zero CPU delta is the likely explanation. All eight transfer cases in that job had completed before the interruption. The workflow only archived complete jobs.
+
+Rerun all 20 auxiliary jobs as one complete experiment. Use the same 5 ms work and 15 ms sleep schedule. Keep process CPU as observed, even if zero, and add an independent thread-work counter and elapsed burst time. Require actual scheduled work and at least one complete burst. Neither extra counter changes any qualification or CPU gate. Save partial raw observations on error. Keep the first run's original measurements and failure records separate, with no substitution, selection or pooling across attempts. The frozen 60-job replication stays unchanged.
