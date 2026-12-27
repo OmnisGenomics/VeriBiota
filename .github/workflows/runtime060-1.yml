@@ -1,0 +1,66 @@
+name: Wide qualification 060 B
+on:
+  push:
+    branches: [perf/veribiota-060]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check original benchmark
+        run: python -c "import subprocess; digest=subprocess.check_output(['git','rev-parse','HEAD:engine/biosim-checks/src/spatial/runtime055.rs'],text=True).strip(); print('FROZEN',digest); assert digest=='552d3852dca985d1407eb7704927dab566d06ad4'"
+      - name: Pin candidate module
+        run: python -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('engine/biosim-checks/src/spatial/runtime058.rs').read_text(encoding='utf8').encode()).hexdigest(); print('CANDIDATE',h); assert h=='79ed53154526eaf5d4a8d3050254378ed1104dab5f2ef0be99f698acd5f87354'"
+      - name: Pin scheduling probe and dispatch leads
+        run: python -c "import hashlib,pathlib; f=lambda p:hashlib.sha256(pathlib.Path(p).read_text(encoding='utf8').encode()).hexdigest(); h=f('engine/biosim-checks/src/spatial/runtime059.rs'); a=f('tests/audit059/leads.json'); print('SCHEDULE059',h,a); assert h=='9d3e1ac8ffcf0883827e7993aeb6374f4427ff761b979cff04f5f20daf8b7879' and a=='c4961eae58daf320e140eab5ca0012ab4e659527a2de0647788da061b7c11c41'"
+      - run: cargo test --release --locked --lib
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit034/oracle.py
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::edge32::power::tests::exact_oracle --nocapture
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit055/build.py
+        working-directory: engine/biosim-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: |
+            engine/biosim-checks/runtime055
+            engine/biosim-checks/runtime055.exe
+            engine/biosim-checks/oracle.json
+          if-no-files-found: error
+
+  measure:
+    needs: build
+    env:
+      WAVE: "11"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+      - if: runner.os == 'Linux'
+        run: chmod +x runtime055 && SHARD=${{ matrix.shard }} ./runtime055 --ignored --exact spatial::runtime058::qualify --nocapture
+      - if: runner.os == 'Windows'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ./runtime055.exe --ignored --exact spatial::runtime058::qualify --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.shard }}
+          path: |
+            part-*.jsonl
+            oracle.json
+          if-no-files-found: error
