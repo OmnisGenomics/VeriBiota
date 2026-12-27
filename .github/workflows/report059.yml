@@ -1,0 +1,36 @@
+name: Reproduce VERIBIOTA-059 from archived measurements
+on:
+  push:
+    branches: [perf/veribiota-059-report]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect only pinned logs and measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tests/audit059/archive.py
+      - name: Score, replay offline and check browser rendering
+        working-directory: evidence
+        run: |
+          python -B reproduce.py
+          sha256sum *.csv *.html primary.json diagnostics.json > /tmp/scores
+          python -B reproduce.py
+          sha256sum -c /tmp/scores
+          python render_check.py
+          find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt --quiet
+      - name: Archive report, raw ZIPs, digests and offline analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: VERIBIOTA-059
+          path: evidence/
+          if-no-files-found: error
+          compression-level: 3

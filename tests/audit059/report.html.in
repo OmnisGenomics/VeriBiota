@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeriBiota 059 · Worker placement and verification latency</title>
+<style>
+:root{--ink:#16383a;--sub:#4a6266;--green:#00675b;--leaf:#088170;--blue:#45649a;--heat:#a3341e;--pale:#eff8f5;--rule:#d8e4e1;--common:ui-monospace,"SF Mono",monospace}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f4;color:var(--ink);font:15px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1120px,94%);margin:auto}
+header{background:#fff;border-block:4px solid #168778;border-bottom:1px solid var(--rule);padding:25px 0 22px}
+.row,.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.top,.tag{font:600 12px/1.5 var(--common);letter-spacing:1px;text-transform:uppercase}
+.top{color:#00675b}.tag{color:var(--green)}.hold{color:#885b18;border:1px solid #e6c591;padding:5px 10px;border-radius:5px}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.12;letter-spacing:-1.4px;margin:26px 0 12px}h2{font-size:24px;line-height:1.2;letter-spacing:-.6px;margin:7px 0 12px}h3{font-size:17px;margin:16px 0 9px}
+p{margin:7px 0 13px}header p{color:#354c52;max-width:850px;font-size:16px}a{color:var(--green)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #d8e4e1;margin-top:24px;padding-top:18px;gap:16px}
+.stats b,.stats span,.stats small{display:block}.stats b{font-size:clamp(24px,3vw,32px);letter-spacing:-.7px;line-height:1.35}.stats span{font-size:13px;color:#4a6266}.stats small{color:#4a6266;font-size:12px}.stats .win{color:#00675b}.stats .fail{color:#a3341e}
+section{padding:24px;margin:20px 0;background:white;border:1px solid var(--rule);border-radius:11px}
+.note,footer{font-size:13px;color:var(--sub)}footer{padding-bottom:30px}footer a{margin-right:14px}
+.scroll{overflow-x:auto;max-width:100%}table{border-collapse:separate;border-spacing:0;width:100%;font-size:14px;white-space:nowrap}
+th,td{text-align:right;border-bottom:1px solid #e3ebe8;padding:9px 10px}th{font-size:12px;color:var(--sub);font-weight:600}th:first-child,td:first-child{text-align:left}
+th{background:#f5f8f7}tr:last-child td{border-bottom:none}tr.selection td{background:#eff8f5}td:first-child{font-weight:600}tbody tr:hover td{background:#f3f8f6}
+.good{color:var(--green);font-weight:650}.bad{color:var(--heat);font-weight:700}.baseline{color:var(--blue);font-weight:650}
+select,button{font:inherit;color:var(--ink);border-radius:6px;padding:7px 10px;border:1px solid #b1c2bf;cursor:pointer;background:white;max-width:100%}
+select:hover,button:hover{border-color:var(--green)}:focus-visible{outline:3px solid #cf8820;outline-offset:2px}
+label{font-size:14px;max-width:100%}label select{margin-left:4px}.filter{margin:18px 0}
+summary{cursor:pointer;font-weight:600;padding:11px 0}details{border-top:1px solid var(--rule);margin:8px 0 0}details p{font-size:14px}
+.summary{padding:12px 15px;border-left:3px solid #249280;background:var(--pale);margin:14px 0}
+.dot{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:3px}.split{background:var(--blue)}.sibling{background:var(--leaf)}
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:5px 17px;color:var(--sub);font-size:13px;margin:12px 0}.legend strong{font-weight:600}
+.strip{display:flex;align-items:center;gap:7px;white-space:nowrap;justify-content:flex-end}.strip span{width:67px;text-align:right}
+.strip i{display:block;height:9px;background:#e5edeb;border-radius:2px;position:relative;width:clamp(80px,10vw,132px)}
+.strip u,.strip em{position:absolute;left:0;top:0;height:100%;border-radius:2px}.strip em{height:15px;top:-3px;border-left:1px solid #153f41}
+#map{display:grid;grid-template-columns:78px repeat(14,minmax(0,1fr));gap:4px;align-items:center;margin-top:12px}
+#map i,#map button,#map b{font:600 12px/1.6 system-ui,sans-serif;text-align:center;padding:6px 0}#map i{font-family:var(--common);margin-top:4px;color:var(--sub)}
+#map b{text-align:left}#map button{border:1px solid transparent;border-radius:4px}#map button.pick,#map button:hover{border-color:#153638;box-shadow:inset 0 0 0 1px #153638}
+.ok{background:#d9f1e9;color:#145448}.near{background:#ffeac0;color:#785316}.over{background:#ffd6c9;color:#912d17}
+.tiny{padding:5px 9px;font-size:13px;font-weight:600}.sectionhead{border-top:1px solid var(--rule);margin:17px 0 0;padding:15px 0 5px}.sectionhead h3{margin:0}
+a:hover{color:var(--ink)}[hidden]{display:none!important}
+@media(max-width:850px){
+#map{grid-template-columns:62px repeat(7,minmax(0,1fr));gap:2px}
+#map button,#map b,#map i{font-size:clamp(9px,2.6vw,12px)}#map button{padding:9px 0}
+td,th{font-size:12px;padding:8px 7px}td:first-child,th:first-child{position:sticky;left:0;z-index:2}
+td:first-child{background:#fff}.strip i,.ticknote{display:none}
+}
+@media(max-width:620px){main,header>div,footer{width:94%}section{padding:14px;margin:14px 0}
+header{padding:19px 0 22px}h1{margin-top:20px}h2{font-size:21px}header p{font-size:15px}
+.stats{grid-template-columns:1fr 1fr;gap:14px 10px}.stats span{font-size:12px}.stats small{font-size:11px}
+
+.tag,.top{font-size:11px}.row.filter{justify-content:flex-start}.row.filter label{display:grid;gap:4px;flex:1 auto}label select{margin:0}
+}
+@media print{body{background:white}header,main,footer{width:100%}section{padding:10px}.scroll{overflow:visible}td,th{font-size:10px;padding:5px}tr,.bar,.stats,.summary{break-inside:avoid}.strip i,.ticknote{display:none}*{print-color-adjust:exact}}
+nav{display:flex;flex-wrap:wrap;gap:6px 20px;border-bottom:1px solid var(--rule);padding:13px 0;font-size:14px}
+nav a{text-decoration:none;font-weight:600}nav a:hover{text-decoration:underline}
+.hold{background:#fff8e9}.tag{display:flex;align-items:center;gap:10px}.tag:before{content:"";height:2px;width:18px;background:var(--leaf)}
+.filter{background:#f5f8f7;border-radius:7px;padding:12px;gap:10px 15px}
+label{font-weight:550}select{font-weight:400}
+section,#detailtitle{scroll-margin-top:16px}
+input,button,select,a,summary{touch-action:manipulation}
+button[aria-pressed=true]{border-color:var(--green)}
+#score td:first-child{min-width:88px}
+.badge{font:600 13px/1.5 var(--common);display:inline-block;padding:2px 7px;border-radius:4px}
+#map button{font-size:clamp(11px,1.07vw,13px);padding-inline:0}
+#map button.over{box-shadow:inset 0 -2px 0 #ce6d4f}
+#map button.over.pick{box-shadow:inset 0 0 0 1px var(--ink)}
+#map{margin-bottom:12px}
+#bars{margin:10px 0}
+.group{display:grid;grid-template-columns:200px minmax(0,1fr) 84px;align-items:center;font-size:14px;gap:0 13px;padding:5px 0;border-top:1px solid #e4edeb}
+.group b{grid-row:span 2;font-weight:600}
+.group b small{display:block;color:var(--sub);font-weight:400;font-size:12px}
+.group strong{text-align:right;font-size:13px;line-height:1.6;font-weight:600}
+.group .track{display:block;position:relative;height:10px;background:#eef3f2;border-radius:2px}
+.track i,.track em{position:absolute;top:0;height:100%;border-radius:2px}
+.track em{height:14px;top:-2px;border-left:1px solid #506967}
+.group strong:first-of-type{color:#375489}.group strong:last-of-type{color:#00675b}
+.swipe{display:none}.impact{background:#f5f8f7;padding:14px;border-radius:8px;display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.impact b,.impact small{display:block}.impact small{font-size:13px;color:var(--sub);line-height:1.4;margin-top:5px}
+.impact span{font-size:19px;font-weight:650}
+dl{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:9px 15px;font-size:14px}
+dt{font-weight:650}dd{margin:0}
+#context{color:var(--ink)}
+#missbox{margin-top:16px}
+td button{font-size:13px}
+#links{display:flex;flex-wrap:wrap;gap:7px 4px}
+#links a{font-weight:550}
+#diagnosticLink{margin-top:8px;font-weight:550}
+@media(max-width:850px){
+ #map button{font-size:clamp(10px,2.6vw,12px)}
+ .row.filter label{display:grid;gap:4px;flex:1 auto}
+ label select{margin:0}
+ .group{grid-template-columns:145px minmax(0,1fr) 74px}
+ .group strong{font-size:12px}
+ .filter{padding:10px}.swipe{display:block}.group .track{overflow:hidden}
+}
+@media(max-width:620px){
+ .group b small{display:none}.group{grid-template-columns:80px minmax(0,1fr) 72px;gap:0 8px;font-size:13px}
+ .impact{grid-template-columns:1fr;gap:11px}
+ nav{gap:8px 14px;font-size:13px}dl{display:block}dd{margin-bottom:10px}
+ #score td:first-child{min-width:70px}
+}
+@media(max-width:375px){#map{grid-template-columns:51px repeat(7,minmax(0,1fr))}#map button,#map b{font-size:9px}.group{grid-template-columns:68px minmax(0,1fr) 66px}}
+@media print{nav{display:none}section{break-before:page}#primary{break-before:auto}h2,h3{break-after:avoid}.group{break-inside:avoid}}
+</style></head>
+<body>
+<header><div>
+<div class="top"><span>VeriBiota &nbsp; / &nbsp; Runtime study 059</span><span class="hold">Integration on hold</span></div>
+<h1>Worker placement and verification latency</h1>
+<p id="lead"></p>
+<div class="stats" id="stats"></div>
+</div></header>
+<main>
+<noscript>Enable JavaScript to explore the report. You can also open the CSV tables in the accompanying evidence archive.</noscript>
+<nav aria-label="Report sections">
+<a href="#primary">Qualification</a><a href="#controls">Windows diagnostics</a><a href="#explorer">All workloads</a><a href="#accuracy">Correctness</a>
+</nav>
+<p class="note swipe">Scroll each wide table sideways to see the remaining columns.</p>
+<section id="primary">
+<div class="tag">01 &nbsp; Qualification</div>
+<h2 id="headline">Frozen verification policy</h2>
+<p>We selected the unchanged <strong>Both</strong> policy before measurement. It combines an earlier launch for midsize workloads with a bounded readiness check between paired small calls.</p>
+<div class="scroll" tabindex="0"><table aria-label="Qualification by operating system and suite"><thead><tr><th>Panel</th><th>Passed</th><th>Worst median</th><th>Worst p95</th><th>CPU saved</th><th>Jobs ≥22%</th><th>Missed IDs</th></tr></thead><tbody id="score"></tbody></table></div>
+<p class="note">Every workload must stay below 5% median and 10% p95 overhead. <span class="ticknote">The vertical tick marks 10%.</span> Each panel must save at least 22% aggregate process CPU compared with Immediate. The job count shows how many jobs independently met that target. All decisions use unrounded results.</p>
+<p id="decision" class="summary"></p>
+<details id="missbox"><summary id="misstitle">Inspect latency misses</summary>
+<div class="scroll" tabindex="0"><table aria-label="Latency misses and job sensitivity"><thead><tr><th>Panel and ID</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>Top job</th><th>Late in job</th><th>p95 without job</th></tr></thead><tbody id="failed"></tbody></table></div>
+<p class="note">A late call reached at least 110% of its solver time. The top job contributed the most late calls to that workload and panel. Ties use the lowest job number. The final column illustrates sensitivity to excluding that job. Every job counts toward qualification. Select a workload for full details.</p></details>
+</section>
+<section id="controls">
+<div class="tag">02 &nbsp; Windows diagnostics</div>
+<h2>How does sharing a core affect latency?</h2>
+<p>We compared two worker placements on workloads 8, 23, 24 and 27. <strong>Split</strong> uses a different guest CPU core. <strong>Sibling</strong> shares the simulation’s guest core on a second logical processor. These placements follow the virtual machine’s reported topology. Physical core sharing can differ. These diagnostics are separate from qualification.</p>
+<div class="row filter">
+<label>Environment <select id="environment"><option value="Hosted">Hosted jobs</option><option value="Fixed">One fixed VM</option></select></label>
+<label>Suite <select id="suite"><option value="">A and B</option><option>A</option><option>B</option></select></label>
+<label>Workload ID <select id="work"><option value="all">All four</option><option>8</option><option>23</option><option>24</option><option>27</option></select></label>
+<label>Measure <select id="metric"><option value="late">Late rate</option><option value="producer_late">Late by simulation end</option><option value="late_both">Late vs both references</option><option value="median">Median overhead</option><option value="p95">p95 overhead</option><option value="worker_cycles_median">Worker cycles</option></select></label>
+</div>
+<p class="note" id="environmentNote"></p>
+<div class="legend"><span><i class="dot split"></i>Split</span><span><i class="dot sibling"></i>Sibling</span><span id="n"></span></div>
+<div id="bars"></div>
+<p id="context" class="summary" aria-live="polite"></p>
+<details><summary>What each worker does</summary>
+<dl>
+<dt>Solver</dt><dd>Run the simulation and record the complete history.</dd>
+<dt>Publish</dt><dd>Also publish progress as the simulation advances. The worker stays idle.</dd>
+<dt>Final</dt><dd>The producer signals after frame 33. The worker can park until that checkpoint.</dd>
+<dt>Periodic</dt><dd>The producer signals after frames 14, 20, 26 and 33. Signals can coalesce, so four signals may cause fewer than four wakes. The worker checks four checkpoints and can park between them.</dd>
+<dt>Spin</dt><dd>Poll each progress unit without reading the fields.</dd>
+<dt>Private</dt><dd>Replay against a private snapshot while polling the live progress signal. This control cannot verify the simulation’s newly written history.</dd>
+<dt>Live</dt><dd>Use the same polling strategy and compare against the simulation’s newly written history.</dd>
+<dt>Both</dt><dd>Verify the live history with the frozen policy and a recorded launch delay. Only workload 27 exceeds the 32,768-value threshold for adaptive waits here.</dd>
+</dl>
+<p>Each diagnostic target runs between two solver measurements. The active workers share the same dispatch schedule from study 058. This keeps launch timing consistent while fresh measurements capture each strategy. Overhead uses their mean, matched by call position for small pairs. The stricter late rate compares against each reference separately and counts a call only when it is late against both.</p>
+</details>
+<h3>What changes when the worker moves?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Sibling minus split"><thead><tr><th>Worker</th><th>Late rate Δ</th><th>95% range for rate Δ</th><th>Time Δ</th><th>Simulation Δ</th><th>Remaining time Δ</th><th>Producer cycles Δ</th><th>Worker cycles Δ</th></tr></thead><tbody id="placements"></tbody></table></div>
+<p class="note">Subtract Split from Sibling. Changes use percentage points, except for the worker’s raw cycle count. Positive changes mean more late calls or greater overhead on Sibling. Time and cycle columns report medians of paired differences. Separate medians need not sum to the total.</p>
+<details id="crossoverBox"><summary>Does the order of the two placements matter?</summary>
+<p>A separate Windows VM repeated four schedules in each direction. Each column shows Sibling minus Split in percentage points. The heading indicates which placement ran first. Compare the two columns for each measure to see whether the result depends on order.</p>
+<p id="orderNote" class="note"></p>
+<div class="scroll" tabindex="0"><table aria-label="Placement differences for both run orders"><thead><tr><th>Worker</th><th>Late rate Δ · Split first</th><th>Late rate Δ · Sibling first</th><th>Time Δ · Split first</th><th>Time Δ · Sibling first</th></tr></thead><tbody id="crossover"></tbody></table></div>
+<p class="note">This check uses the workload filter and always includes all four crossover schedules. The environment, suite, measure and placement filters apply only to the main diagnostics. Each time change is the median of paired differences. This small sample describes a single additional VM.</p>
+</details>
+<div class="row sectionhead"><h3>Scheduling and memory access</h3><label>Placement <select id="place"><option value="split">Split</option><option value="sibling">Sibling</option></select></label></div>
+<p class="note">Each row subtracts the first strategy from the second. Spin → Private adds a replay of previously recorded data. Private → Live switches the replay to the current history, which also changes how the cache is used.</p>
+<div class="impact" id="impact" aria-live="polite"></div>
+<div class="scroll" tabindex="0"><table aria-label="Changes between Windows diagnostic strategies"><thead><tr><th>Change</th><th>Late rate Δ</th><th>95% range for rate Δ</th><th>Time Δ</th><th>Simulation Δ</th><th>Remaining time Δ</th><th>Producer cycles Δ</th><th>Worker cycles Δ</th></tr></thead><tbody id="stage"></tbody></table></div>
+<p id="sensitivity" class="note"></p>
+<details><summary>When did calls first reach the 10% limit?</summary>
+<div class="scroll" tabindex="0"><table aria-label="Late calls and reference sensitivity for the selected placement"><thead><tr><th>Worker</th><th>Late</th><th>By simulation end</th><th>During replay or wait</th><th>At handoff</th><th>Late vs before</th><th>Late vs after</th><th>Late vs both</th></tr></thead><tbody id="refs"></tbody></table></div>
+<p class="note">Each late call belongs to one of the three time intervals. Crossing the limit during an interval does not identify what caused the delay. The last three columns show sensitivity to the solver reference.</p>
+</details>
+</section>
+<section id="explorer">
+<div class="tag">03 &nbsp; All workloads</div>
+<h2>Which workloads reach the limit?</h2>
+<p>Compare all eight benchmark modes across the same 28 workload IDs. Each cell gives overhead as a percentage of the solver time across 960 matched observations. Select a cell or workload ID to see the four panel results.</p>
+<div class="row filter"><label>Mode <select id="mode"></select></label><label>Overhead <select id="measure"><option value="p95">p95</option><option value="median">Median</option></select></label><label>Workload ID <select id="id"></select></label></div>
+<div class="legend"><span><i class="dot ok"></i>Below 90% of limit</span><span><i class="dot near"></i>90% to just below limit</span><span><i class="dot over"></i>At or above limit</span></div>
+<div id="map" role="group" aria-label="Overhead by panel and workload"></div>
+<h3 id="detailtitle" tabindex="-1"></h3>
+<p class="note" id="shapedetail"></p>
+<div class="scroll" tabindex="0"><table aria-label="Selected workload across suites"><thead><tr><th>Panel</th><th>Median</th><th>p95</th><th>Late</th><th>By simulation end</th><th>During replay</th><th>At handoff</th><th>Late vs both solvers</th></tr></thead><tbody id="detail"></tbody></table></div>
+<p class="note">Late calls use the primary solver reference. The final column counts calls that were late against both the primary and duplicate solver readings.</p>
+<div id="pairs"></div>
+<div id="omitbox">
+<h3>How much does a single job matter?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Sensitivity to excluding one job"><thead><tr><th>Panel</th><th>Top job</th><th>Late in job</th><th>Total late</th><th>Full p95</th><th>p95 without top job</th><th>Range omitting any one job</th></tr></thead><tbody id="omit"></tbody></table></div>
+<p class="note">The top job contributed the most late calls. The range covers all ten recalculations, each omitting a different job. Every original job remains in the official result.</p>
+</div>
+<button id="diagnosticLink">Open Windows diagnostic</button>
+</section>
+<section id="accuracy">
+<div class="tag">04 &nbsp; Correctness</div>
+<h2>No incorrect decisions observed</h2>
+<p id="audit"></p><p class="note">The totals cover the six primary verification policies. Bitwise audits run separately from the timed decisions. These measurements describe repeated synthetic workloads on the tested machines.</p>
+</section>
+</main>
+<footer class="row"><span id="links"></span><span>VeriBiota 059 &nbsp; / &nbsp; Offline evidence explorer</span></footer>
+<script>
+'use strict';
+const D=__DATA__;
+const $=id=>document.getElementById(id), num=x=>Number(x).toLocaleString('en-US');
+const signedCount=x=>(x>0?'+':'')+num(x);
+const compact=x=>x>=1e6?(x/1e6).toFixed(2)+'M':x>=1e3?(x/1e3).toFixed(1)+'k':num(x);
+const pct=(x,n=2)=>Number(x).toFixed(n)+'%';
+const near=(x,h,n=3)=> Number(x.toFixed(n))===h&&x!==h ? (x<h?'&lt;':'&gt;')+h+'%' : pct(x,n);
+const signed=x=>x==null||x===''?'—':(x>=.0005?'+':'')+(Math.abs(x)<.0005?0:x).toFixed(3);
+const range=r=>r.low==null||r.low===''?'—':signed(r.low)+' to '+signed(r.high);
+const flag=(x,pass)=>'<span class="'+(pass?'good':'bad')+'">'+x+'</span>';
+const row=(arr,on=false)=>'<tr'+(on?' class="selection"':'')+'>'+arr.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+const opt=(key,list)=>$(key).innerHTML=list.map(v=>'<option>'+v+'</option>').join('');
+const panes=['Linux A','Linux B','Windows A','Windows B'];
+const primaryModes=['Both','Pause','Early','Wide','Spin','Immediate','Duplicate','Solver'];
+const arms=['solver','publish','final','periodic','spin','private','live','both'];
+const title={solver:'Solver',publish:'Publish',final:'Final',periodic:'Periodic',spin:'Spin',private:'Private',live:'Live',both:'Both'};
+const caption={solver:'Record history',publish:'Post progress',final:'One signal',periodic:'Four signals',spin:'Poll progress',private:'Replay a snapshot',live:'Replay live history',both:'Frozen verification'};
+const keyed=(a,p,c)=>a.filter(r=>r.panel===p&&String(r.case)===String(c));
+const high=(a,k)=>Math.max(...a.map(x=>x[k])),low=(a,k)=>Math.min(...a.map(x=>x[k]));
+const policy=(a,m)=>a.filter(r=>r.mode===m);
+const selected=policy(D.cells,'Both'), scores=policy(D.panels,'Both');
+const missed=selected.filter(r=>!r.passed).sort((a,b)=>b.p95-a.p95);
+const count=new Set(selected.map(r=>r.case)).size;
+const coverage=count-new Set(missed.map(r=>r.case)).size;
+const cpuPass=scores.filter(r=>r.cpu_pass).length;
+const worst=selected.slice().sort((a,b)=>b.p95-a.p95)[0];
+const maxMedian=high(scores,'median'),maxP95=high(scores,'p95'),minSaving=low(scores,'saving');
+const jobs=(p,c,m)=>policy(keyed(D.byjob,p,c),m).sort((a,b)=>b.late-a.late||a.job-b.job);
+const check=(v,h,n=3)=>flag(near(v,h,n),v<h);
+const tally=(label,v,ok,desc)=>'<div><span>'+label+'</span><b class="'+(ok?'win':'fail')+'">'+v+'</b><small>'+desc+'</small></div>';
+$('lead').textContent='The frozen policy passed the median and p95 limits on '+coverage+' of '+count+' workloads across all four panels. The Windows diagnostics examine how waking a worker, polling progress and reading shared history affect timing.';
+$('stats').innerHTML=tally('Worst median',near(maxMedian,5),maxMedian<5,'Target below 5%')+
+ tally('Worst p95',near(maxP95,10),maxP95<10,'Target below 10%')+
+ tally('Minimum CPU saved',near(minSaving,22,2),cpuPass===4,'Target at least 22%')+
+ tally('Faults rejected',num(D.totals.rejected),true,'Across six policies');
+$('headline').textContent='Both passed '+(selected.length-missed.length)+' of '+selected.length+' latency checks';
+const scale=Math.max(11,Math.ceil(maxP95));
+function strip(v){
+ return '<div class="strip"><span>'+check(v,10)+'</span><i aria-hidden="true"><u class="split" style="width:'+Math.max(0,100*v/scale)+'%"></u><em style="left:'+1000/scale+'%"></em></i></div>';
+}
+$('score').innerHTML=panes.map(p=>{
+ const r=scores.find(x=>x.panel===p);
+ const ids=missed.filter(v=>v.panel===p).map(v=>v.case).sort((a,b)=>a-b);
+ return row([p,flag(r.passed+'/'+count,r.passed===count),check(r.median,5),strip(r.p95),flag(near(r.saving,22,2),r.cpu_pass),r.jobs+'/10',ids.join(', ')||'—']);
+}).join('');
+const ok=missed.length===0&&cpuPass===panes.length;
+$('decision').innerHTML='<strong>'+(ok?'The frozen policy cleared all thresholds.':'The frozen policy fell short of qualification.')+'</strong> The CPU target held in '+cpuPass+' of 4 panels. The highest p95 was '+near(worst.p95,10)+' on '+worst.panel+', workload '+worst.case+'.';
+$('missbox').hidden=!missed.length;
+$('missbox').open=missed.length>0&&missed.length<=6;
+$('misstitle').textContent='Inspect '+missed.length+' missed latency '+(missed.length===1?'check':'checks');
+$('failed').innerHTML=missed.map(r=>{
+ const j=jobs(r.panel,r.case,'Both')[0];
+ return row(['<button class="tiny" data-fail="'+r.case+'">'+r.panel+' · '+r.case+'</button>',check(r.median,5),check(r.p95,10),r.late,r.production,j.job,j.late,near(j.omit_p95,10)]);
+}).join('');
+
+let tableKey=null;
+function probe(){
+ const hosted=$('environment').value==='Hosted',suite=$('suite').value;
+ const panel=$('environment').value+(suite?' '+suite:''),c=$('work').value,k=$('metric').value,place=$('place').value;
+ const rows=keyed(D.diagnostic,panel,c),pairs=keyed(D.paired,panel,c).filter(r=>r.place===place),placements=keyed(D.placement,panel,c);
+ const get=(m,p)=>rows.find(r=>r.mode===m&&r.place===p);
+ const cycles=k==='worker_cycles_median', display=cycles?compact:x=>pct(x);
+ const value=r=>cycles?r[k]:['median','p95'].includes(k)?r[k]:100*r[k]/r.n;
+ const values=rows.map(value),min=Math.min(0,...values),max=Math.max(.01,...values);
+ const x=v=>100*(v-min)/(max-min);
+ const n=suite?10:20;
+ $('environmentNote').textContent=hosted?'The hosted comparison covers '+n+' independently scheduled Windows jobs. Switch to one fixed VM to see the same schedules repeated on a single hosted machine.':'These '+n+' schedules ran on one hosted Windows virtual machine. Its underlying hardware may be shared. The repeats describe this VM and cannot establish variation across independent hosts.';
+ $('n').textContent=num(rows[0].n)+' calls per bar'+(cycles?' · Median scheduled cycles per worker call':'');
+ const measure=$('metric').selectedOptions[0].textContent;
+ $('bars').innerHTML=arms.map(m=>{
+  const bars=['split','sibling'].map(p=>{
+   const v=value(get(m,p)),label=p==='split'?'Split':'Sibling';
+   return '<span class="track" aria-hidden="true"><i class="'+p+'" style="left:'+x(Math.min(0,v))+'%;width:'+Math.abs(x(v)-x(0))+'%"></i><em style="left:'+x(0)+'%"></em></span><strong data-arm="'+m+'" data-place="'+p+'" aria-label="'+title[m]+', '+label+', '+measure+' '+display(v)+'">'+display(v)+'</strong>';
+  }).join('');
+  return '<div class="group"><b>'+title[m]+'<small>'+caption[m]+'</small></b>'+bars+'</div>';
+ }).join('');
+ const orderNote=c==='all'?'Split ran first for IDs 8 and 24. Sibling ran first for IDs 23 and 27.':([8,24].includes(+c)?'Split':'Sibling')+' ran first for ID '+c+' on every schedule.';
+ $('environmentNote').textContent+=' '+orderNote+' Placement and run order can both affect these differences.';
+ const split=value(get('both','split')),sibling=value(get('both','sibling'));
+ $('context').textContent=cycles?'Under the Both policy, the worker used a median of '+num(split)+' scheduled cycles on Split and '+num(sibling)+' on Sibling. The worker counter excludes dispatch and result delivery.':'Under the Both policy, '+measure.replace('vs both','against both').toLowerCase()+' was '+pct(split)+' on Split and '+pct(sibling)+' on Sibling. The difference was '+signed(sibling-split)+' percentage points.';
+ const key=panel+'-'+c+'-'+place;
+ if(tableKey===key)return;
+ tableKey=key;
+ const contrast=r=>[signed(r.rate_delta),range(r),signed(r.total_delta),signed(r.production_delta),signed(r.tail_delta),signed(r.cycles_delta),signedCount(r.worker_cycles_delta)];
+ $('placements').innerHTML=arms.map(m=>row([title[m],...contrast(placements.find(r=>r.mode===m))],m==='both')).join('');
+ const cross=D.crossover.filter(r=>String(r.case)===String(c));
+ $('orderNote').textContent=(c==='all'?'All four workloads':'Workload '+c)+' · '+num(cross[0].n)+' paired calls per strategy in each order';
+ $('crossover').innerHTML=arms.map(m=>{
+  const r=cross.find(x=>x.mode===m);
+  return row([title[m],signed(r.split_first_rate),signed(r.sibling_first_rate),signed(r.split_first_total),signed(r.sibling_first_total)],m==='both');
+ }).join('');
+ const compare=(a,b)=>pairs.find(r=>r.left===a&&r.right===b);
+ function stat(r,title){
+  return '<div><b>'+title+'</b><span>'+signed(r.rate_delta)+' points</span><small>Change in late rate'+(hosted?' · 95% range '+range(r):' · single VM')+'</small></div>';
+ }
+ const watch=compare('publish','spin'),read=compare('private','live');
+ $('impact').innerHTML=stat(watch,'Publish → Spin')+stat(read,'Private → Live');
+ $('stage').innerHTML=pairs.map(r=>row([title[r.left]+' → '+title[r.right],...contrast(r)],r===watch||r===read)).join('');
+ $('sensitivity').textContent=hosted?'The 95% ranges in both tables describe late rate changes over 4,000 resamples of whole jobs within suites. They show sensitivity to the mix of hosted jobs.':'The two tables omit resampling ranges because all schedules ran on one VM. Each change describes the observed runs.';
+ $('refs').innerHTML=arms.map(m=>{
+  const r=get(m,place);
+  return row([title[m],r.late,r.producer_late,r.worker_late,r.handoff_late,r.late_before,r.late_after,r.late_both],m==='both');
+ }).join('');
+}
+
+opt('mode',primaryModes);
+opt('id',Array.from({length:count},(_,i)=>i));
+$('id').value=String((missed[0]||worst).case);
+const media=matchMedia('(max-width:850px)');
+function detail(){
+ const m=$('mode').value,c=+$('id').value,shape=D.shapes.find(x=>x.case===c);
+ $('detailtitle').textContent='Workload '+c+' · '+m;
+ $('shapedetail').textContent=shape.shape+' · '+shape.fields+(shape.fields===1?' field':' fields')+' · '+num(shape.values)+' values per frame · '+shape.units+' progress units per verified history'+(shape.repeated==null?'':' · Same inputs as ID '+shape.repeated);
+ const find=p=>keyed(D.cells,p,c).find(x=>x.mode===m);
+ $('detail').innerHTML=panes.map(p=>{
+  const r=find(p);
+  return row([p,check(r.median,5,4),check(r.p95,10,4),r.late+' / '+num(r.n),r.production,r.worker,r.handoff,r.late_vs_both]);
+ }).join('');
+ const pos=D.positions.filter(r=>r.case===c&&r.mode===m);
+ $('pairs').innerHTML=pos.length?'<h3>First and second calls in small pairs</h3><div class="scroll" tabindex="0"><table aria-label="Small pair timing by position"><thead><tr><th>Panel</th><th>First p95</th><th>Second p95</th><th>First late</th><th>Second late</th></tr></thead><tbody>'+panes.map(p=>{
+  const pair=pos.filter(r=>r.panel===p).sort((a,b)=>a.position-b.position);
+  return row([p,...pair.map(r=>near(r.p95,10)),...pair.map(r=>r.late)]);
+ }).join('')+'</tbody></table></div>':'';
+ const show=D.byjob.some(r=>r.case===c&&r.mode===m);
+ $('omitbox').hidden=!show;
+ $('omit').innerHTML=show?panes.map(p=>{
+  const a=jobs(p,c,m),j=a[0],r=find(p);
+  return row([p,j.job,j.late,r.late,near(r.p95,10),near(j.omit_p95,10),near(low(a,'omit_p95'),10)+' to '+near(high(a,'omit_p95'),10)]);
+ }).join(''):'';
+ const button=$('diagnosticLink');
+ button.hidden=![8,23,24,27].includes(c);
+ button.textContent='Open Windows diagnostics for ID '+c;
+ document.querySelectorAll('[data-i]').forEach(b=>{const picked=+b.dataset.i===c;b.classList.toggle('pick',picked);b.setAttribute('aria-pressed',String(picked))});
+}
+function draw(){
+ const m=$('mode').value,k=$('measure').value,h=k==='p95'?10:5,width=media.matches?7:14;
+ const grid=panes.map(p=>D.cells.filter(r=>r.mode===m&&r.panel===p).sort((a,b)=>a.case-b.case));
+ let html='';
+ for(let base=0;base<count;base+=width){
+  const g=Array.from({length:width},(_,i)=>base+i);
+  html+='<div></div>'+g.map(i=>'<i>'+i+'</i>').join('');
+  grid.forEach((a,j)=>{
+   html+='<b>'+panes[j]+'</b>'+g.map(i=>{
+    const v=a[i][k],desc=panes[j]+' · ID '+i+' · '+k+' '+pct(v,4)+(v>=h?' · At or above limit':' · Below limit');
+    return '<button data-i="'+i+'" data-panel="'+j+'" aria-label="'+desc+'" title="'+desc+'" class="'+(v>=h?'over':v>=.9*h?'near':'ok')+'">'+near(v,h,2).replace('%','')+'</button>';
+   }).join('');
+  });
+ }
+ $('map').innerHTML=html;
+ document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{$('id').value=b.dataset.i;detail()});
+ detail();
+}
+document.querySelectorAll('[data-fail]').forEach(b=>b.onclick=()=>{
+ $('mode').value='Both';$('id').value=b.dataset.fail;$('measure').value='p95';draw();$('detailtitle').focus();$('detailtitle').scrollIntoView();
+});
+$('diagnosticLink').onclick=()=>{$('work').value=$('id').value;probe();$('work').focus();$('controls').scrollIntoView()};
+$('audit').textContent='The verifier accepted '+num(D.totals.valid)+' valid histories and rejected '+num(D.totals.rejected)+' injected faults. Separate audits matched '+num(D.totals.bitwise)+' scalar values bit for bit.';
+const repo='https://github.com/OmnisGenomics/VeriBiota/';
+const source=/^[0-9a-f]{40}$/.test(D.commit)?'commit/'+D.commit:'tree/perf/veribiota-059';
+$('links').innerHTML='<a href="'+repo+source+'">Experiment source</a>'+['Suite A','Suite B','Fixed VM','Placement crossover'].map((l,i)=>{
+ const run=i===3?D.orderRun:i===2?D.controlRun:D.runs[i];return /^\d+$/.test(run)?'<a href="'+repo+'actions/runs/'+run+'">'+l+'</a>':'';
+}).join('');
+for(const key of ['environment','suite','work','metric','place'])$(key).onchange=probe;
+for(const key of ['mode','measure'])$(key).onchange=draw;
+$('id').onchange=detail;media.addEventListener('change',draw);
+draw();probe();
+</script></body></html>
