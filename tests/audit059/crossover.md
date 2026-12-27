@@ -1,0 +1,3 @@
+# Supplement to VERIBIOTA-059
+
+Placement and workload order in the main study both rotate. The two rotations line up, so a given workload sees the same placement first in all schedules. To check sensitivity, run both orders consecutively for A0, B0, B1 and A1 on a second single Windows VM. Alternate which order runs first by schedule. This check uses an extra order flag read before the benchmark, only outside the timer. Compare the same call positions, leads and arm orders between placements separately in each direction. Report the two estimates side by side and keep them separate from qualification, hosted samples and the 20-schedule replication. No threshold or input changes.

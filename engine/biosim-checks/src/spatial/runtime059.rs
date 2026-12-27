@@ -713,13 +713,15 @@ fn bracket059(){
         ([15,11,21],1),([13,12,15],1),([15,19,25],2),([19,20,26],2),([27,26,26],3),([26,31,32],3)
     ];
 
+    let reverse=std::env::var("ORDER59").unwrap().parse::<usize>().unwrap();
+    assert!(reverse<=1);
     let ids=[8usize,23,24,27];
     for slot in 0..ids.len() {
         let id=ids[(slot+shard as usize+wave as usize*3)%ids.len()];
         let (shape,f)=shapes[id];
         let init_id=if id==8 {0}else{id};
         for k in 0..2 {
-            let place=(k+shard as usize+wave as usize+slot)%2;
+            let place=(k+shard as usize+wave as usize+slot+reverse)%2;
             let other=placements[place];
             let n=shape.iter().product::<usize>();
             let initial:Vec<f64>=(0..n*f).map(|j|0.25+((j*7919+123+if id==6 {0}else{(init_id+1)*41})%4096) as f64/4096.).collect();

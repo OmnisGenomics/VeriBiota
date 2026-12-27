@@ -1,0 +1,34 @@
+name: Placement crossover 059
+on:
+  push:
+    branches: [perf/veribiota-059-order]
+permissions:
+  contents: read
+jobs:
+  fixed:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check original benchmark
+        run: python -c "import subprocess; digest=subprocess.check_output(['git','rev-parse','HEAD:engine/biosim-checks/src/spatial/runtime055.rs'],text=True).strip(); print('FROZEN',digest); assert digest=='552d3852dca985d1407eb7704927dab566d06ad4'"
+      - name: Pin candidate module
+        run: python -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('engine/biosim-checks/src/spatial/runtime058.rs').read_text(encoding='utf8').encode()).hexdigest(); print('CANDIDATE',h); assert h=='79ed53154526eaf5d4a8d3050254378ed1104dab5f2ef0be99f698acd5f87354'"
+      - name: Pin scheduling probe and dispatch leads
+        run: python -c "import hashlib,pathlib; f=lambda p:hashlib.sha256(pathlib.Path(p).read_text(encoding='utf8').encode()).hexdigest(); h=f('engine/biosim-checks/src/spatial/runtime059.rs'); a=f('tests/audit059/leads.json'); print('SCHEDULE059',h,a); assert h=='58bfba82beadf6eddd08387bfc487212afa38fe9c44a6a9694d120d708178a97' and a=='c4961eae58daf320e140eab5ca0012ab4e659527a2de0647788da061b7c11c41'"
+      - run: cargo test --release --locked --lib
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit034/oracle.py
+        working-directory: engine/biosim-checks
+      - run: cargo test --release --locked --lib -- --ignored --exact spatial::edge32::power::tests::exact_oracle --nocapture
+        working-directory: engine/biosim-checks
+      - run: python ../../tests/audit055/build.py
+        working-directory: engine/biosim-checks
+      - name: Repeat four schedules in both orders
+        working-directory: engine/biosim-checks
+        run: python ../../tests/audit059/crossover_run.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crossover
+          path: engine/biosim-checks/order-*.jsonl
+          if-no-files-found: error
