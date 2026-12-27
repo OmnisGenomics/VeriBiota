@@ -486,3 +486,6 @@ mod study041;
 mod study050;
 #[cfg(test)]
 pub(super) use study050::Workspace;
+
+#[cfg(test)]
+pub(super) use compiled::{fuse060,hits060};
