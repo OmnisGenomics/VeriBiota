@@ -100,6 +100,13 @@ for(const m of ['Both','Pause','Early','Wide','Spin','Immediate','Duplicate','So
    for(const [index,p] of panels.entries()){
     const v=expected.get(p+' '+id);
     check(content('detail',index,2)===q(v.p95,10,4)&&content('detail',index,4)===String(v.production),'workload detail');
+    if(m==='Wide'){
+      const d=D.solver_sensitivity.find(r=>+r.case===id&&r.panel===p);
+      const top=D.byjob.filter(r=>r.case===id&&r.panel===p&&r.mode==='Wide').sort((a,b)=>b.late-a.late||a.job-b.job).slice(0,3);
+      check(content('references',index,1)===q(v.p95,10)&&content('references',index,3)===q(+d.mean_ref_p95,10),'reference sensitivity');
+      check(content('references',index,6)===sum(top,'late')+' / '+v.late,'top three');
+    }
+    check($('referenceBox').hidden===(m!=='Wide'),'reference visibility');
     if(['Both','Wide'].includes(m)){
       const jobs=D.byjob.filter(r=>r.case===id&&r.panel===p&&r.mode===m);
       const top=jobs.sort((x,y)=>y.late-x.late||x.job-y.job)[0];
@@ -114,6 +121,12 @@ const names=['Wide','Fused','Delay','Combined'];
 for(const s of ['23','Transfer']){
  change('scenario',s);
  const data=D.focus.filter(r=>String(r.scenario)===s);
+ check(rows('pooled')===8,'pooled estimates');
+ for(let i=0;i<8;i++){
+   const os=i<4?'Linux':'Windows',arm=names[i%4];
+   const pair=data.filter(r=>r.panel.startsWith(os)&&r.arm===arm);
+   check(content('pooled',i,2)===commas(sum(pair,'late'))+' / '+commas(sum(pair,'n')),'both suites');
+ }
  check(data.length===16&&data.every(r=>r.n===2560),'focus sample size');
  for(const k of ['p95','median','late','production','worker','handoff','late_both','worker_us']){
   change('metric',k);

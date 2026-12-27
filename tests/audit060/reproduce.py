@@ -31,6 +31,8 @@ def main():
         with (ROOT/(key+'.csv')).open(newline='',encoding='utf8') as src:obj[key]=list(csv.DictReader(src))
     obj.update(json.loads((ROOT/'diagnostics.json').read_bytes()))
     obj.update(evaluate(obj['transfer']))
+    for key in ('solver_sensitivity','focus_by_os'):
+        with (ROOT/(key+'.csv')).open(newline='',encoding='utf8') as src:obj[key]=list(csv.DictReader(src))
     template=(ROOT/'report.html.in').read_text(encoding='utf8')
     assert template.count('__DATA__')==1
     page=template.replace('__DATA__',json.dumps(obj,separators=(',',':'),allow_nan=False).replace('</','<\\/'))

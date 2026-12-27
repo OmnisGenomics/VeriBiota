@@ -172,6 +172,10 @@ label{font-size:14px;font-weight:600;max-width:100%}label select{font-weight:400
 <h3 id="compTitle"></h3>
 <div class="scroll" tabindex="0"><table aria-label="Changes from Wide in the selected diagnostic"><thead><tr><th>Strategy</th><th>Late rate change</th><th>95% range for rate change</th><th>p95 change</th><th>Jobs with fewer late calls</th></tr></thead><tbody id="changes"></tbody></table></div>
 <p class="note">All changes use percentage points relative to Wide. Negative values indicate improvement. The range covers the central 95% of 4,000 resamples of five whole jobs from this panel. It describes sensitivity to job mix. The grid and initial data change together in the transfer test.</p>
+<details><summary>Compare both suites on each operating system</summary>
+<div class="scroll" tabindex="0"><table aria-label="Pooled counts by system and strategy"><thead><tr><th>System</th><th>Strategy</th><th>Late / calls</th><th>Late rate</th><th>Rate change</th><th>95% range for change</th><th>Jobs with fewer late calls</th></tr></thead><tbody id="pooled"></tbody></table></div>
+<p class="note">This exploratory view combines the two suites for the selected grid. Changes use percentage points relative to Wide, with the same jobs in each comparison. Each of 4,000 resamples draws five jobs from each suite. The range describes how sensitive the result is to the job mix.</p>
+</details>
 <button class="tiny" id="show23">Inspect workload 23 in qualification</button>
 <h3>How fast is replay once the history is complete?</h3>
 <p>One additional Linux VM and one Windows VM replayed an immutable history after the simulation finished. This removes waiting for new frames. Both grids appear below, regardless of the live experiment filters.</p>
@@ -196,6 +200,11 @@ label{font-size:14px;font-weight:600;max-width:100%}label select{font-weight:400
 <p class="note" id="phaseNote"></p>
 <button id="diagnosticLink">Inspect the workload 23 experiments</button>
 <div id="pairs"></div>
+<div id="referenceBox">
+<h3>How sensitive is Wide to the reference time?</h3>
+<div class="scroll" tabindex="0"><table aria-label="Wide reference comparison"><thead><tr><th>Panel</th><th>Scored p95</th><th>p95 vs duplicate</th><th>p95 vs mean</th><th>Duplicate vs solver p95</th><th>Top three jobs</th><th>Wide late in those jobs</th><th>Duplicate late in those jobs</th></tr></thead><tbody id="references"></tbody></table></div>
+<p class="note">The duplicate runs the same simulation without verification. The alternate p95 values use the duplicate or the mean of both solver times in each block. The top three jobs had the most late Wide calls, with ties broken by job number. Counts show their share of each mode’s late calls. These exploratory comparisons leave all scored results unchanged.</p>
+</div>
 <div id="omitbox">
 <h3>How much does a single job matter?</h3>
 <div class="scroll" tabindex="0"><table aria-label="Sensitivity to excluding one job"><thead><tr><th>Panel</th><th>Top job</th><th>Late in job</th><th>Total late</th><th>Full p95</th><th>p95 without top job</th><th>Range omitting any one job</th></tr></thead><tbody id="omit"></tbody></table></div>
@@ -298,6 +307,11 @@ function detail(){
   const pair=pos.filter(r=>r.panel===p).sort((a,b)=>a.position-b.position);
   return row([p,...pair.map(r=>near(r.p95,10)),...pair.map(r=>r.late)]);
  }).join('')+'</tbody></table></div>':'';
+ $('referenceBox').hidden=m!=='Wide';
+ $('references').innerHTML=m==='Wide'?panes.map(p=>{
+  const r=keyed(D.solver_sensitivity,p,c)[0];
+  return row([p,check(+r.p95,10),near(+r.duplicate_ref_p95,10),near(+r.mean_ref_p95,10),near(+r.duplicate_vs_solver_p95,10),r.top_three.split(' ').join(', '),r.top_late+' / '+r.late,r.top_duplicate+' / '+r.duplicate_late]);
+ }).join(''):'';
  const show=D.byjob.some(r=>r.case===c&&r.mode===m);
  $('omitbox').hidden=!show;
  $('omit').innerHTML=show?panes.map(p=>{
@@ -404,6 +418,10 @@ function showFocus(){
  $('changes').innerHTML=arms.slice(1).map(a=>{
   const r=D.contrasts.find(v=>v.panel===p&&String(v.scenario)===scenario&&v.arm===a);
   return row([a,signed(r.delta,3),signed(r.low,3)+' to '+signed(r.high,3),signed(r.p95_delta,3),r.job_wins+' / 5']);
+ }).join('');
+ $('pooled').innerHTML=D.focus_by_os.filter(r=>r.scenario===scenario).map(r=>{
+  const base=r.arm==='Wide';
+  return row([r.os,r.arm,num(r.late)+' / '+num(r.n),pct(+r.late_pct),base?'—':signed(+r.delta_pp,3),base?'—':signed(+r.low_pp,3)+' to '+signed(+r.high_pp,3),base?'—':r.wins+' / 10'],base);
  }).join('');
  $('stages').innerHTML=arms.map(a=>{
   const r=find(p,a);
